@@ -56,3 +56,11 @@ if(SMTG_LINUX)
   target_link_libraries(glide_hosttest PRIVATE stdc++fs)
 endif()
 target_compile_features(glide_hosttest PRIVATE cxx_std_20)
+
+# Linux-only editor smoke test (opens the editor in an X11 window; run under xvfb-run).
+if(SMTG_LINUX AND GLIDE_WITH_EDITOR)
+  add_executable(glide_uishot tests/uishot_linux.cpp source/glide_state.cpp ${_hp}/vst/hosting/plugprovider.cpp
+    ${_hp}/common/memorystream.cpp ${_hp}/vst/moduleinfo/moduleinfoparser.cpp ${glide_hosttest_platform})
+  target_link_libraries(glide_uishot PRIVATE glide_engine sdk_hosting sdk X11 ${CMAKE_DL_LIBS} stdc++fs)
+  target_compile_features(glide_uishot PRIVATE cxx_std_20)
+endif()
