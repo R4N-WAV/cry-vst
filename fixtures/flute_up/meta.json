@@ -1,0 +1,39 @@
+{
+  "instrument": "synthetic flute (8 harmonics, vibrato, unbent breath noise)",
+  "f0": 587.33,
+  "gesture": "D5 soft: +2, then +7, return to 0",
+  "note": "ref_natural: harmonics bend, breath noise continues unchanged",
+  "name": "flute_up",
+  "sample_rate": 48000,
+  "synthetic": true,
+  "bend_curve": [
+    [
+      0,
+      0
+    ],
+    [
+      0.8,
+      0
+    ],
+    [
+      1.1,
+      2
+    ],
+    [
+      1.6,
+      2
+    ],
+    [
+      2.0,
+      7
+    ],
+    [
+      2.7,
+      7
+    ],
+    [
+      3.1,
+      0
+    ]
+  ]
+}

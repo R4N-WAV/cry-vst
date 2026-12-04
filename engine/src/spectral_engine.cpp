@@ -69,6 +69,9 @@ void SpectralEngine::prepare(double sampleRate, int maxChannels, const EngineCon
     recRing_.assign(R_, 1);
     wetRing_.assign(R_, 0);
 
+    aFast_ = 1.0 - std::exp(-1.0 / (0.001 * F_));
+    aSlow_ = 1.0 - std::exp(-1.0 / (0.030 * F_));
+    onsets_.assign(64, 0);
     settleSamples_ = std::max<int64_t>(1, int64_t(std::llround(cfg_.recoverySettleSec * F_)));
     recoveryEps_ = std::exp2(cfg_.recoveryCents / 1200.0) - 1.0;
 
@@ -76,7 +79,7 @@ void SpectralEngine::prepare(double sampleRate, int maxChannels, const EngineCon
     const int numBands = int(std::ceil(std::log2(nyq / cfg_.bandLowHz) * cfg_.bandsPerOctave)) + 2;
     const int maxTracks = cfg_.maxPeaks * 2 + numBands + 8;
     tracks_.assign(maxTracks, Track{});
-    for (auto& t : tracks_) { t.knots.assign(kKnotCap, Knot{}); t.phasor.assign(P_, cd(1.0, 0.0)); }
+    for (auto& t : tracks_) { t.knots.assign(kKnotCap, Knot{}); t.phasor.assign(P_, cd(1.0, 0.0)); t.dRing.assign(P_, 0.0); }
     bandTrack_.assign(numBands, -1);
 
     frames_.assign(A_ + 2, Frame{});
@@ -122,10 +125,12 @@ void SpectralEngine::reset() {
     nextSynthesis_ = firstFrame_;
     phi_ = 0.0;
     unityRun_ = settleSamples_;
+    eFast_ = eSlow_ = 0.0; lastOnset_ = INT64_MIN; onsetHead_ = onsetCount_ = 0;
     for (auto& t : tracks_) {
         t.inUse = t.alive = t.isBand = false; t.bandIndex = -1; t.knotCount = 0; t.knotHead = 0;
         t.d = 0.0; t.gainLog = 0.0; t.theta = 0.0; t.prevDelta = 0.0; t.thetaFrame = INT64_MIN;
         t.lastOwnedFrame = INT64_MIN; t.lastNonzero = INT64_MIN;
+        t.lastMatchFrame = t.prevMatchFrame = INT64_MIN; t.fPrev = 0.0;
     }
     std::fill(bandTrack_.begin(), bandTrack_.end(), -1);
     for (auto& f : frames_) { f.silent = true; f.regions.clear(); }
@@ -141,6 +146,24 @@ void SpectralEngine::ingest(const double* const* in, int nch, int i, double pSt,
         double v = (c < nch && in[c]) ? in[c][i] : 0.0;
         if (!std::isfinite(v)) v = 0.0;   // invalid input never reaches the analysis
         inRing_[c][s] = v;
+    }
+    {
+        // pre-emphasised (first difference) energy: broadband attacks stand out
+        // over sustained low notes whose raw power ripples at 2f
+        double e = 0.0;
+        for (int c = 0; c < channels_; ++c) { const double dlt = inRing_[c][s] - inRing_[c][(n - 1) & Rmask_]; e += dlt * dlt; }
+        eFast_ += aFast_ * (e - eFast_);
+        const double prevSlow = eSlow_;
+        eSlow_ += aSlow_ * (e - eSlow_);
+        static const double kLn10 = std::log(10.0);
+        if (cfg_.transientReanchor != 0 && eFast_ > std::exp(kLn10 * cfg_.onsetFloorDbFS / 10.0) &&
+            eFast_ > prevSlow * std::exp(kLn10 * cfg_.onsetRiseDb / 10.0) &&
+            (lastOnset_ == INT64_MIN || n - lastOnset_ > int64_t(cfg_.onsetRefractorySec * F_))) {
+            lastOnset_ = n;
+            ++stats_.onsets;
+            onsets_[(onsetHead_ + onsetCount_) % onsets_.size()] = n;
+            if (onsetCount_ < onsets_.size()) ++onsetCount_; else onsetHead_ = (onsetHead_ + 1) % onsets_.size();
+        }
     }
     if (!std::isfinite(pSt)) pSt = 0.0;
     pSt = std::clamp(pSt, -kPitchRangeSt, kPitchRangeSt);
@@ -233,6 +256,42 @@ double SpectralEngine::loTaper(double hz) const {
     if (hz >= cfg_.loTaperHz) return 1.0;
     const double x = hz / cfg_.loTaperHz;
     return 0.5 * (1.0 - std::cos(std::numbers::pi_v<double> * x));
+}
+
+void SpectralEngine::initNewborn(Track& t, int64_t m, int64_t start, int bin, double f) {
+    t.genNext = start;
+    t.lastNonzero = INT64_MIN;
+    t.gainLog = 0.0;
+    t.prevDelta = 0.0; t.thetaFrame = INT64_MIN;
+    t.lastMatchFrame = m; t.prevMatchFrame = INT64_MIN; t.fPrev = f;
+    const bool rec = recRing_[start & Rmask_] != 0;
+    double d = 0.0;
+    bool inherited = false;
+    if (cfg_.newbornInherit && havePrev_ && bin >= 0) {
+        const size_t ps = size_t((((m - 1) % int64_t(frames_.size())) + int64_t(frames_.size())) % int64_t(frames_.size()));
+        const int pred = frames_[ps].index == m - 1 ? frameOwners_[ps][bin] : -1;
+        if (pred >= 0 && tracks_[pred].inUse && tracks_[pred].genNext > start && &tracks_[pred] != &t) {
+            const Track& p = tracks_[pred];
+            d = p.dRing[start & Pmask_];
+            t.gainLog = p.gainLog;
+            t.theta = p.theta;
+            if (cfg_.kernel == Kernel::FrameConstant) { t.thetaFrame = p.thetaFrame; t.prevDelta = p.prevDelta; }
+            inherited = true;
+        }
+    }
+    if (!inherited) {
+        d = (cfg_.newbornCoherentPhase && !rec) ? std::remainder(kTau * f * phiRing_[start & Rmask_], kTau) : 0.0;
+        t.theta = d;
+    }
+    t.d = d;
+    t.anchorAt = INT64_MIN;
+    if (cfg_.transientReanchor == 2) {
+        // newborn whose grain contains an input onset: zero phase at the onset
+        for (size_t i = 0; i < onsetCount_; ++i) {
+            const int64_t o = onsets_[(onsetHead_ + i) % onsets_.size()];
+            if (o >= start && o < start + N_) { t.anchorAt = o; break; }
+        }
+    }
 }
 
 void SpectralEngine::analyze(int64_t m) {
@@ -347,7 +406,11 @@ void SpectralEngine::analyze(int64_t m) {
         for (size_t ti = 0; ti < tracks_.size(); ++ti) {
             const Track& t = tracks_[ti];
             if (!t.inUse || !t.alive || t.isBand) continue;
-            const double cents = 1200.0 * std::log2(pk.hz / t.fLast);
+            double fpred = t.fLast;
+            if (cfg_.slopePrediction && t.prevMatchFrame != INT64_MIN && t.lastMatchFrame == m - 1 && t.prevMatchFrame == m - 2 && t.fPrev > 0.0)
+                fpred = t.fLast * std::clamp(t.fLast / t.fPrev, 0.8, 1.25);
+            const double c1 = 1200.0 * std::log2(pk.hz / t.fLast), c2 = 1200.0 * std::log2(pk.hz / fpred);
+            const double cents = std::abs(c2) < std::abs(c1) ? c2 : c1;
             const double gate = std::max(cfg_.trackGateCents, 1200.0 * std::log2(1.0 + 1.5 * binHz / t.fLast));
             if (std::abs(cents) > gate) continue;
             const double cost = std::abs(cents) / cfg_.trackSfCents + std::abs(pk.db - t.dbLast) / cfg_.trackSaDb;
@@ -370,6 +433,7 @@ void SpectralEngine::analyze(int64_t m) {
     for (auto& pk : peaks_) {
         if (pk.track >= 0) {
             Track& t = tracks_[pk.track];
+            t.fPrev = t.fLast; t.prevMatchFrame = t.lastMatchFrame; t.lastMatchFrame = m;
             t.fLast = pk.hz; t.dbLast = pk.db;
             pushKnot(t, c, pk.hz);
             continue;
@@ -380,12 +444,7 @@ void SpectralEngine::analyze(int64_t m) {
         t.inUse = t.alive = true; t.isBand = false; t.bandIndex = -1;
         t.fLast = pk.hz; t.dbLast = pk.db; t.dormant = 0;
         t.knotCount = 0; t.knotHead = 0; pushKnot(t, c, pk.hz);
-        t.genNext = start;
-        const bool rec = recRing_[start & Rmask_] != 0;
-        t.d = (cfg_.newbornCoherentPhase && !rec) ? std::remainder(kTau * pk.hz * phiRing_[start & Rmask_], kTau) : 0.0;
-        t.lastNonzero = INT64_MIN;
-        t.gainLog = 0.0;
-        t.theta = t.d; t.prevDelta = 0.0; t.thetaFrame = INT64_MIN;
+        initNewborn(t, m, start, pk.k, pk.hz);
         pk.track = tid;
         ++stats_.birthsTotal;
     }
@@ -426,10 +485,7 @@ void SpectralEngine::analyze(int64_t m) {
             const double fc = cfg_.bandLowHz * std::exp2((b + 0.5) / cfg_.bandsPerOctave);
             t.inUse = t.alive = t.isBand = true; t.bandIndex = b; t.fLast = fc; t.dbLast = -200.0;
             t.knotCount = 0; t.knotHead = 0; pushKnot(t, start, fc);
-            t.genNext = start;
-            const bool rec = recRing_[start & Rmask_] != 0;
-            t.d = (cfg_.newbornCoherentPhase && !rec) ? std::remainder(kTau * fc * phiRing_[start & Rmask_], kTau) : 0.0;
-            t.lastNonzero = INT64_MIN; t.gainLog = 0.0; t.theta = t.d; t.prevDelta = 0.0; t.thetaFrame = INT64_MIN;
+            initNewborn(t, m, start, k, fc);
             bandTrack_[b] = tid;
         }
         own[k] = tid;
@@ -561,9 +617,23 @@ double SpectralEngine::confidenceAt(const Frame& fr, double hz) const {
 void SpectralEngine::generatePhase(Track& t, int /*tid*/, int64_t upTo, bool needPhasor) {
     const double invF = 1.0 / F_;
     const int64_t phasorFrom = upTo - N_;
+    // next onset at or after genNext
+    int64_t nextOnset = INT64_MAX;
+    size_t oi = 0;
+    auto seekOnset = [&](int64_t from) {
+        nextOnset = INT64_MAX;
+        for (; oi < onsetCount_; ++oi) {
+            const int64_t o = onsets_[(onsetHead_ + oi) % onsets_.size()];
+            if (o >= from) { nextOnset = o; return; }
+        }
+    };
+    if (cfg_.transientReanchor == 1) seekOnset(t.genNext);
+    else if (cfg_.transientReanchor == 2 && t.anchorAt >= t.genNext) nextOnset = t.anchorAt;
     for (int64_t n = t.genNext; n < upTo; ++n) {
         const int64_t s = n & Rmask_;
+        if (n == nextOnset) { t.d = 0.0; if (cfg_.transientReanchor == 1) { ++oi; seekOnset(n + 1); } else { nextOnset = INT64_MAX; t.anchorAt = INT64_MIN; } }
         if (t.d != 0.0) t.lastNonzero = n;
+        t.dRing[n & Pmask_] = t.d;
         if (needPhasor && n >= phasorFrom) t.phasor[n & Pmask_] = (t.d == 0.0) ? cd(1.0, 0.0) : cd(std::cos(t.d), std::sin(t.d));
         const double r = rRing_[s];
         if (recRing_[s] && r == 1.0) {
@@ -581,6 +651,12 @@ void SpectralEngine::generatePhase(Track& t, int /*tid*/, int64_t upTo, bool nee
         }
     }
     if (t.genNext < upTo) t.genNext = upTo;
+}
+
+std::vector<int64_t> SpectralEngine::recentOnsets() const {
+    std::vector<int64_t> v;
+    for (size_t i = 0; i < onsetCount_; ++i) v.push_back(onsets_[(onsetHead_ + i) % onsets_.size()]);
+    return v;
 }
 
 void SpectralEngine::freeRetiredTracks(int64_t m) {

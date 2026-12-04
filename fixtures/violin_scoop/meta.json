@@ -1,0 +1,47 @@
+{
+  "instrument": "synthetic bowed string (fixed body resonances, vibrato, bow noise)",
+  "f0": 440.0,
+  "gesture": "fast scoop +2 in 80 ms, abrupt stop to 0, fast reversal -2/+2",
+  "note": "ref_natural: harmonics move through a fixed body (the 'Natural' target). ref_sampled: the body moves with the harmonics (the 'Sampled' target).",
+  "name": "violin_scoop",
+  "sample_rate": 48000,
+  "synthetic": true,
+  "bend_curve": [
+    [
+      0,
+      0
+    ],
+    [
+      0.9,
+      0
+    ],
+    [
+      0.98,
+      2
+    ],
+    [
+      1.6,
+      2
+    ],
+    [
+      1.6001,
+      0
+    ],
+    [
+      2.2,
+      0
+    ],
+    [
+      2.3,
+      -2
+    ],
+    [
+      2.4,
+      2
+    ],
+    [
+      2.5,
+      0
+    ]
+  ]
+}

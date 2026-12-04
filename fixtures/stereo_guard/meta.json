@@ -1,0 +1,33 @@
+{
+  "instrument": "synthetic stereo pad: detuned L/R, hard-panned part on L, anti-phase 110 Hz part",
+  "gesture": "+5, reversal to -2, return",
+  "name": "stereo_guard",
+  "sample_rate": 48000,
+  "synthetic": true,
+  "bend_curve": [
+    [
+      0,
+      0
+    ],
+    [
+      0.6,
+      0
+    ],
+    [
+      1.0,
+      5
+    ],
+    [
+      1.8,
+      5
+    ],
+    [
+      2.1,
+      -2
+    ],
+    [
+      2.5,
+      0
+    ]
+  ]
+}

@@ -1,0 +1,6 @@
+# seconds,semitones +4 over an input that has its own 220->330 Hz portamento
+0.000000,0.000000
+0.400000,0.000000
+0.600000,4.000000
+2.400000,4.000000
+2.600000,0.000000

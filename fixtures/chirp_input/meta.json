@@ -1,0 +1,29 @@
+{
+  "instrument": "harmonic tone with its own portamento",
+  "gesture": "+4 over an input that has its own 220->330 Hz portamento",
+  "name": "chirp_input",
+  "sample_rate": 48000,
+  "synthetic": true,
+  "bend_curve": [
+    [
+      0,
+      0
+    ],
+    [
+      0.4,
+      0
+    ],
+    [
+      0.6,
+      4
+    ],
+    [
+      2.4,
+      4
+    ],
+    [
+      2.6,
+      0
+    ]
+  ]
+}

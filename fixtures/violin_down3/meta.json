@@ -1,0 +1,31 @@
+{
+  "instrument": "synthetic bowed string (fixed body resonances, vibrato, bow noise)",
+  "f0": 440.0,
+  "gesture": "A4, slow -3 over 400 ms, hold, return",
+  "note": "ref_natural: harmonics move through a fixed body (the 'Natural' target). ref_sampled: the body moves with the harmonics (the 'Sampled' target).",
+  "name": "violin_down3",
+  "sample_rate": 48000,
+  "synthetic": true,
+  "bend_curve": [
+    [
+      0,
+      0
+    ],
+    [
+      1.0,
+      0
+    ],
+    [
+      1.4,
+      -3
+    ],
+    [
+      2.4,
+      -3
+    ],
+    [
+      2.75,
+      0
+    ]
+  ]
+}

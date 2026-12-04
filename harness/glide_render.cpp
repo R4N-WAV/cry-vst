@@ -91,6 +91,11 @@ void applySet(EngineConfig& c, const std::string& kv) {
     if (k == "regionMinHalfBins") { c.regionMinHalfBins = int(v); return; }
     if (k == "phaseRecovery") { c.phaseRecovery = v != 0; return; }
     if (k == "newbornCoherentPhase") { c.newbornCoherentPhase = v != 0; return; }
+    if (k == "newbornInherit") { c.newbornInherit = v != 0; return; }
+    if (k == "slopePrediction") { c.slopePrediction = v != 0; return; }
+    if (k == "transientReanchor") { c.transientReanchor = int(v); return; }
+    if (k == "onsetRiseDb") { c.onsetRiseDb = v; return; }
+    if (k == "onsetFloorDbFS") { c.onsetFloorDbFS = v; return; }
     std::fprintf(stderr, "unknown --set key %s\n", k.c_str());
     std::exit(2);
 }
@@ -221,10 +226,10 @@ int main(int argc, char** argv) {
         char buf[512];
         std::snprintf(buf, sizeof buf,
             "{\"latency\":%d,\"N\":%d,\"H\":%d,\"kernel\":\"%s\",\"frames\":%llu,\"identityFrames\":%llu,"
-            "\"regions\":%llu,\"peaks\":%llu,\"births\":%llu}",
+            "\"regions\":%llu,\"peaks\":%llu,\"births\":%llu,\"onsets\":%llu}",
             L, proc.engine(proc.effectiveQuality()).config().fftSize, proc.engine(proc.effectiveQuality()).config().hop,
             kernel.c_str(), (unsigned long long)st.framesSynthesized, (unsigned long long)st.identityFrames,
-            (unsigned long long)st.regionsSynthesized, (unsigned long long)st.peaksTotal, (unsigned long long)st.birthsTotal);
+            (unsigned long long)st.regionsSynthesized, (unsigned long long)st.peaksTotal, (unsigned long long)st.birthsTotal, (unsigned long long)st.onsets);
         statsJson = buf;
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

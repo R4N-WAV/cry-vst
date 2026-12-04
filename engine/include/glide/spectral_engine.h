@@ -56,13 +56,24 @@ struct EngineConfig {
     double recoverySettleSec = 0.15; // r must be exactly 1 for this long
     double recoveryCents = 5.0;      // max detune used while unwinding phase
 
-    // Newborn phase: 2π f Φ (shared "excess time" accumulator) vs 0
+    // Newborn phase: inherit the translation phase of the track that owned the
+    // newborn's bins in the previous frame (handover); with no predecessor,
+    // 2π f Φ (shared "excess time" accumulator) or 0.
+    bool newbornInherit = true;
     bool newbornCoherentPhase = true;
+    bool slopePrediction = true;     // track matching predicts log-frequency slope
+
+    // Transient re-anchoring: at a detected input onset every translation
+    // phase is set to zero so the attack's waveform is preserved in place.
+    int transientReanchor = 0;       // 0 off, 1 all tracks, 2 tracks born around the onset only
+    double onsetRiseDb = 9.0;        // fast/slow energy ratio
+    double onsetFloorDbFS = -50.0;
+    double onsetRefractorySec = 0.06;
 
     // Timbre law (§5)
     double timbreMaxDb = 6.0;        // g
-    double timbreKnotsPerOctave = 3.0;
-    double timbreLambda = 1.0;       // curvature penalty after weight normalization
+    double timbreKnotsPerOctave = 6.0;
+    double timbreLambda = 0.01;      // curvature penalty after weight normalization (swept: 1, 0.1, 0.01)
     double timbreEps = 1e-3;         // temporal regularization
     double timbreWref = 0.15;        // confidence reference density
     double timbreKernelOct = 0.5;    // half-width of the triangular confidence kernel
@@ -75,7 +86,7 @@ struct EngineConfig {
 
 struct EngineStats {
     uint64_t framesAnalyzed = 0, framesSynthesized = 0, identityFrames = 0;
-    uint64_t regionsSynthesized = 0, peaksTotal = 0, birthsTotal = 0;
+    uint64_t regionsSynthesized = 0, peaksTotal = 0, birthsTotal = 0, onsets = 0;
     int activeTracks = 0;
 };
 
@@ -114,6 +125,9 @@ private:
         int64_t genNext = 0;
         int64_t lastNonzero = INT64_MIN;
         std::vector<cd> phasor;      // ring indexed by absolute sample
+        std::vector<double> dRing;   // d history (for handover inheritance)
+        int64_t anchorAt = INT64_MIN;
+        double fPrev = 0.0; int64_t lastMatchFrame = INT64_MIN, prevMatchFrame = INT64_MIN;
         // timbre gain state
         double gainLog = 0.0;
         // frame-constant comparator state
@@ -133,6 +147,7 @@ private:
     void synthesize(int64_t m);
     void generatePhase(Track& t, int tid, int64_t upTo, bool needPhasor);
     double trackFreqAt(Track& t, int64_t n) const;
+    void initNewborn(Track& t, int64_t m, int64_t start, int bin, double f);
     void pushKnot(Track& t, int64_t n, double f);
     int allocTrack();
     int bandIndexForHz(double hz) const;
@@ -165,6 +180,14 @@ private:
     int64_t firstFrame_ = 0;
 
     double phi_ = 0.0;
+    double eFast_ = 0.0, eSlow_ = 0.0, aFast_ = 0.0, aSlow_ = 0.0;
+    int64_t lastOnset_ = INT64_MIN;
+    std::vector<int64_t> onsets_;   // ring of detected onset samples
+    size_t onsetHead_ = 0, onsetCount_ = 0;
+public:
+    // detected onset sample indices (tests / diagnostics), oldest first
+    std::vector<int64_t> recentOnsets() const;
+private:
     int64_t unityRun_ = 0;
     int64_t settleSamples_ = 0;
     double recoveryEps_ = 0.0;

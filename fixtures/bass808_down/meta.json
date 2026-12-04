@@ -1,0 +1,31 @@
+{
+  "instrument": "synthetic 808 (sine + own pitch drop + tanh drive, second attack)",
+  "f0": 41.2,
+  "gesture": "41 Hz: -5 st, second attack while holding, return",
+  "note": "ref_natural: the patch's own pitch bend (frequency multiplied before the drive)",
+  "name": "bass808_down",
+  "sample_rate": 48000,
+  "synthetic": true,
+  "bend_curve": [
+    [
+      0,
+      0
+    ],
+    [
+      0.5,
+      0
+    ],
+    [
+      0.58,
+      -5
+    ],
+    [
+      1.9,
+      -5
+    ],
+    [
+      1.98,
+      0
+    ]
+  ]
+}
