@@ -1,0 +1,194 @@
+// Glide - phase-coherent peak-region frequency translation engine (§4, §5).
+//
+// One continuous pitch ratio r[n] (indexed by *input* sample) is applied to
+// the whole input.  The spectrum of each frame is partitioned into regions,
+// each owned by a tracked component j with estimated frequency f_j.  Each
+// region's analytic grain is multiplied by exp(i d_j[n]) where
+//
+//     d_j[n+1] = d_j[n] + (2π/F)(r[n]-1) f_j[n]                (SampleVarying)
+//
+// generated once per absolute sample and shared by every grain containing
+// that sample.  The FrameConstant kernel instead translates each region by
+// Δ=(r_m-1) f_j with r_m sampled at the frame centre (Laroche-Dolson style
+// comparator, same front end).
+//
+// Everything runs on a 64-bit absolute input-sample timeline.  Output sample
+// t corresponds to input sample t - latencySamples().
+#pragma once
+#include "glide/fft.h"
+#include <complex>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace glide {
+
+enum class Kernel : uint8_t { SampleVarying = 0, FrameConstant = 1 };
+
+struct EngineConfig {
+    int fftSize = 2048;
+    int hop = 256;
+    Kernel kernel = Kernel::SampleVarying;
+
+    // Peak picking / tracking (§4.2)
+    int maxPeaks = 96;
+    double peakRelDb = -75.0;        // relative to strongest peak in frame
+    double peakAbsDbFS = -110.0;     // absolute floor for a full-scale sine
+    double silenceDbFS = -140.0;     // frame treated as silence (identity) below this
+    double trackSfCents = 50.0;      // cost scale S_f
+    double trackSaDb = 12.0;         // cost scale S_A
+    double trackGateCents = 80.0;    // gating (widened to >= 1.5 bins)
+    int dormantFrames = 2;           // keep IDs across weak frames
+
+    // Region partition
+    double regionMaxSemitones = 1.0; // clip of region half-width around the peak
+    int regionMinHalfBins = 3;
+    double bandsPerOctave = 6.0;     // residual energy: coarse fixed bands with persistent IDs
+    double bandLowHz = 20.0;
+
+    // Spectrum-edge alias protection (§4.3)
+    double hiTaperStart = 0.92;      // fraction of Nyquist where destination taper starts
+    double hiTaperEnd = 0.995;
+    double loTaperHz = 20.0;         // destinations below this fade out
+
+    // Return-to-zero phase recovery (§4.4, policy ii)
+    bool phaseRecovery = true;
+    double recoverySettleSec = 0.15; // r must be exactly 1 for this long
+    double recoveryCents = 5.0;      // max detune used while unwinding phase
+
+    // Newborn phase: 2π f Φ (shared "excess time" accumulator) vs 0
+    bool newbornCoherentPhase = true;
+
+    // Timbre law (§5)
+    double timbreMaxDb = 6.0;        // g
+    double timbreKnotsPerOctave = 3.0;
+    double timbreLambda = 1.0;       // curvature penalty after weight normalization
+    double timbreEps = 1e-3;         // temporal regularization
+    double timbreWref = 0.15;        // confidence reference density
+    double timbreKernelOct = 0.5;    // half-width of the triangular confidence kernel
+    double timbreSlewDbPerSec = 200.0;
+
+    // Test fixture only: a single region covering bins 1..N/2-1 owned by a
+    // track with this known frequency (reproduces the §7 probe). 0 = off.
+    double debugSingleRegionHz = 0.0;
+};
+
+struct EngineStats {
+    uint64_t framesAnalyzed = 0, framesSynthesized = 0, identityFrames = 0;
+    uint64_t regionsSynthesized = 0, peaksTotal = 0, birthsTotal = 0;
+    int activeTracks = 0;
+};
+
+class SpectralEngine {
+public:
+    using cd = std::complex<double>;
+
+    void prepare(double sampleRate, int maxChannels, const EngineConfig& cfg);
+    void reset();
+    int latencySamples() const noexcept { return latency_; }
+    const EngineConfig& config() const noexcept { return cfg_; }
+    const EngineStats& stats() const noexcept { return stats_; }
+
+    // in/out: channel pointers (in-place allowed).  pitchSt and timbre are
+    // per-sample command values aligned with the *input* samples.
+    void process(const double* const* in, double* const* out, int numChannels, int numSamples,
+                 const double* pitchSt, const double* timbre);
+
+    // Track-phase oracle access for tests: frequency estimate history etc.
+    int64_t samplesIn() const noexcept { return inCount_; }
+
+private:
+    struct Peak { double bin; double hz; double db; double mag; int k; int track; };
+    struct Region { int track; int k0, k1; double hz; double gainLog; double theta; double delta; };
+    struct Knot { int64_t n; double f; };
+    struct Track {
+        bool inUse = false, alive = false, isBand = false;
+        int bandIndex = -1;
+        double fLast = 0.0, dbLast = -200.0;
+        int dormant = 0;
+        int64_t lastOwnedFrame = INT64_MIN;
+        // frequency knots (ring)
+        std::vector<Knot> knots; int knotHead = 0, knotCount = 0;
+        // phase timeline
+        double d = 0.0;
+        int64_t genNext = 0;
+        int64_t lastNonzero = INT64_MIN;
+        std::vector<cd> phasor;      // ring indexed by absolute sample
+        // timbre gain state
+        double gainLog = 0.0;
+        // frame-constant comparator state
+        double theta = 0.0, prevDelta = 0.0; int64_t thetaFrame = INT64_MIN;
+    };
+    struct Frame {
+        int64_t index = 0;
+        bool silent = true;
+        std::vector<std::vector<cd>> spec;   // per channel, N/2+1 bins
+        std::vector<Region> regions;
+        std::vector<double> envH;            // envelope knot values (ln amplitude)
+        std::vector<double> pkX, pkW;        // peaks for confidence
+    };
+
+    void ingest(const double* const* in, int ch, int i, double pSt, double q);
+    void analyze(int64_t m);
+    void synthesize(int64_t m);
+    void generatePhase(Track& t, int tid, int64_t upTo, bool needPhasor);
+    double trackFreqAt(Track& t, int64_t n) const;
+    void pushKnot(Track& t, int64_t n, double f);
+    int allocTrack();
+    int bandIndexForHz(double hz) const;
+    void fitEnvelope(Frame& fr, const std::vector<Peak>& peaks);
+    double envAt(const Frame& fr, double hz) const;
+    double confidenceAt(const Frame& fr, double hz) const;
+    void freeRetiredTracks(int64_t synthesizedFrame);
+    double hiTaper(double hz) const;
+    double loTaper(double hz) const;
+
+    EngineConfig cfg_{};
+    double F_ = 48000.0;
+    int N_ = 2048, H_ = 256, A_ = 4, half_ = 1024;
+    int channels_ = 2, numChannelsActive_ = 2;
+    int latency_ = 0;
+    double norm_ = 1.0;
+    FFT fft_;
+    std::vector<double> win_;
+
+    // rings
+    int R_ = 0; int64_t Rmask_ = 0;
+    std::vector<std::vector<double>> inRing_, accRing_;
+    std::vector<double> rRing_, qRing_, phiRing_;
+    std::vector<uint8_t> recRing_, wetRing_;
+    int P_ = 0; int64_t Pmask_ = 0;
+
+    int64_t inCount_ = 0;
+    int64_t nextAnalysis_ = 0;   // next frame index to analyse
+    int64_t nextSynthesis_ = 0;  // next frame index to synthesize
+    int64_t firstFrame_ = 0;
+
+    double phi_ = 0.0;
+    int64_t unityRun_ = 0;
+    int64_t settleSamples_ = 0;
+    double recoveryEps_ = 0.0;
+
+    std::vector<Track> tracks_;
+    std::vector<int> bandTrack_;
+    std::vector<Frame> frames_;             // ring of pending frames (A+2)
+    std::vector<std::vector<cd>> prevSpec_; // previous analysis spectra
+    bool havePrev_ = false;
+
+    // scratch
+    std::vector<cd> work_, grain_;
+    std::vector<double> power_;
+    std::vector<Peak> peaks_;
+    std::vector<int> owner_;
+    std::vector<std::tuple<double, int, int>> pairs_;
+    std::vector<double> envGridX_;
+    std::vector<double> mat_, rhs_;
+    std::vector<std::vector<int>> frameOwners_;
+    std::vector<double> lastEnv_;
+    bool haveEnv_ = false;
+    std::vector<uint8_t> tUsedScratch_;
+
+    EngineStats stats_{};
+};
+
+} // namespace glide

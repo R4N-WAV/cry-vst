@@ -1,0 +1,7 @@
+/build*/
+/out/
+*.vst3/
+__pycache__/
+*.pyc
+/listening/renders/
+/work/
