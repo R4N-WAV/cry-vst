@@ -42,3 +42,17 @@ if(SMTG_WIN)
   target_sources(Glide PRIVATE resource/win32resource.rc)
 endif()
 smtg_target_configure_version_file(Glide)
+
+# In-process host harness for the built bundle (not a DAW test).
+set(_hp ${GLIDE_VST3_SDK}/public.sdk/source)
+set(glide_hosttest_platform ${_hp}/vst/hosting/module_linux.cpp)
+if(SMTG_WIN)
+  set(glide_hosttest_platform ${_hp}/vst/hosting/module_win32.cpp)
+endif()
+add_executable(glide_hosttest tests/hosttest.cpp ${_hp}/vst/hosting/plugprovider.cpp ${_hp}/common/memorystream.cpp
+  ${_hp}/vst/moduleinfo/moduleinfoparser.cpp ${glide_hosttest_platform})
+target_link_libraries(glide_hosttest PRIVATE sdk_hosting sdk ${CMAKE_DL_LIBS})
+if(SMTG_LINUX)
+  target_link_libraries(glide_hosttest PRIVATE stdc++fs)
+endif()
+target_compile_features(glide_hosttest PRIVATE cxx_std_20)
