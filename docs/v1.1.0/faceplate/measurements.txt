@@ -1,0 +1,29 @@
+IN/OUT sprite edge step (inside / outside luminance; 1.000 = seamless)
+theme        build   LED      left    top bottom  right
+cobalt       v1.0.0  off     0.999  0.966  1.006  1.012
+cobalt       v1.0.0  on      1.034  0.977  1.030  1.012
+cobalt       v1.1.0  off     1.007  0.969  1.017  1.012
+cobalt       v1.1.0  on      1.006  0.968  1.015  1.012
+cerulean     v1.0.0  off     0.997  0.971  0.999  1.014
+cerulean     v1.0.0  on      1.041  0.988  1.029  1.014
+cerulean     v1.1.0  off     1.007  0.976  1.012  1.014
+cerulean     v1.1.0  on      1.005  0.977  1.011  1.014
+steel        v1.0.0  off     0.999  0.968  1.002  1.012
+steel        v1.0.0  on      1.038  0.982  1.029  1.012
+steel        v1.1.0  off     1.009  0.973  1.014  1.012
+steel        v1.1.0  on      1.008  0.972  1.012  1.012
+ultramarine  v1.0.0  off     1.003  0.963  1.011  1.012
+ultramarine  v1.0.0  on      1.028  0.971  1.031  1.011
+ultramarine  v1.1.0  off     1.008  0.966  1.021  1.012
+ultramarine  v1.1.0  on      1.007  0.965  1.020  1.011
+
+LED off vs the LED-dark render of the same region (green channel, linear, mean excess)
+theme        build        outside      feather
+cobalt       v1.0.0        +3.63%       +3.61%
+cobalt       v1.1.0        +0.26%       +0.09%
+cerulean     v1.0.0        +4.29%       +4.41%
+cerulean     v1.1.0        +0.16%       +0.10%
+steel        v1.0.0        +3.92%       +3.92%
+steel        v1.1.0        +0.17%       +0.00%
+ultramarine  v1.0.0        +3.01%       +2.84%
+ultramarine  v1.1.0        +0.07%       -0.05%

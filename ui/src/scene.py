@@ -649,8 +649,54 @@ def build_switch(hold, pal):
         quarter(r1, 0.0, L0, 8)[1:-1] + [(0, L0 + r1)]
     bat = lathe("sw_bat", prof, ch, 64)
     bat.parent = piv
-    # HOLD = lever to the left, FOLLOW = lever to the right
-    piv.rotation_euler.y = math.radians(-24 if hold else 24)
+    # HOLD = lever to the left, FOLLOW = lever to the right. The switch sits right of the camera axis, so equal
+    # physical throws (+-24 deg) project unequally: the HOLD lever leans back toward the lens and reads as a
+    # short, bent stub. FOLLOW keeps +24 deg; HOLD is solved so that its tip and shaft midpoint project to the
+    # mirror image of FOLLOW's about the pivot (same pivot, length, camera and lights; only the throw differs).
+    piv.rotation_euler = switch_euler(hold, piv.location, K * MM * (L0 + r1))
+
+
+def _cam_proj(p):
+    """Image-plane coordinates (up to a common scale) of a world point for the camera of build_lights_camera."""
+    cam_z = 1.42 * U
+    dy = cam_z * math.tan(math.radians(TILT_DEG))
+    return (p[0] / (cam_z - p[2]), (p[1] + dy) / (cam_z - p[2]))
+
+
+def _lever_dir(rx, ry):
+    # Blender XYZ Euler applied to the lever axis (0, 0, 1)
+    return Vector((math.cos(rx) * math.sin(ry), -math.sin(rx), math.cos(rx) * math.cos(ry)))
+
+
+def switch_euler(hold, pivot, length, follow_deg=24.0):
+    if not hold:
+        return (0.0, math.radians(follow_deg), 0.0)
+    c = _cam_proj(pivot)
+
+    def offs(rx, ry):
+        d = _lever_dir(rx, ry)
+        out = []
+        for f in (1.0, 0.5):
+            q = _cam_proj(pivot + d * (length * f))
+            out += [q[0] - c[0], q[1] - c[1]]
+        return out
+
+    tgt = offs(0.0, math.radians(follow_deg))
+    tgt = [-tgt[0], tgt[1], -tgt[2], tgt[3]]   # mirror about the pivot's vertical
+    x = [0.0, -math.radians(follow_deg)]
+    for _ in range(40):                       # Gauss-Newton on (rx, ry), tip + midpoint
+        r = [a - b for a, b in zip(offs(*x), tgt)]
+        J = []
+        for k in range(2):
+            h = [0.0, 0.0]; h[k] = 1e-6
+            rp = offs(x[0] + h[0], x[1] + h[1])
+            J.append([(a - b) / 1e-6 for a, b in zip(rp, offs(*x))])
+        a11 = sum(v * v for v in J[0]); a22 = sum(v * v for v in J[1]); a12 = sum(u * v for u, v in zip(*J))
+        b1 = sum(u * v for u, v in zip(J[0], r)); b2 = sum(u * v for u, v in zip(J[1], r))
+        det = a11 * a22 - a12 * a12
+        x[0] -= (a22 * b1 - a12 * b2) / det
+        x[1] -= (a11 * b2 - a12 * b1) / det
+    return (x[0], x[1], 0.0)
 
 
 def build_lights_camera(scale):
@@ -732,6 +778,7 @@ def show(objs, on):
 # Sprite regions in logical px: (x0, y0, x1, y1). Each sprite is an opaque crop of the full scene with the
 # control in one state; the plug-in draws it over the background with a feathered edge.
 SPRITES = {"knob": (212, 36, 324, 146), "inout": (28, 108, 126, 168), "switch": (408, 80, 468, 136)}
+GLOW_RECT = (0, 60, 180, 200)   # LED at (56, 140); the glow is below 8-bit resolution well inside this
 KNOB_FRAMES = 97   # pitch -12 .. +12 st in 0.25 st steps
 
 
@@ -768,9 +815,16 @@ def render_assets(o):
         print("rendered", name, flush=True)
 
     only = o["only"].split(",") if o["only"] else ["bg", "inout", "switch", "knob"]
-    show(io_out, False); show(sw_hold, False)
+    # The background is rendered with the LED off: the IN sprite carries the LED glow (pack_assets.py tapers it
+    # to nothing at the sprite edge). v1.0.0 rendered bg.png with the LED lit, so the glow was baked into the
+    # panel around the sprite and the OUT sprite showed as a dark rectangle.
+    show(io_in, False); show(sw_hold, False)
     if "bg" in only:
         border(None); shot("bg.png")
+    show(io_out, False); show(io_in, True)
+    if "glow" in only:   # LED glow on the bare panel around the IN/OUT sprite: ratio of these two shots
+        border(GLOW_RECT); shot("glow_in.png")
+        show(io_in, False); show(io_out, True); shot("glow_out.png"); show(io_out, False); show(io_in, True)
     if "inout" in only:
         border(SPRITES["inout"]); shot("inout_in.png")
         show(io_in, False); show(io_out, True); shot("inout_out.png"); show(io_out, False); show(io_in, True)

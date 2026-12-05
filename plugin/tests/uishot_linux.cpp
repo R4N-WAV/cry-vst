@@ -5,6 +5,10 @@
 // NOT a DAW test.
 //
 //   glide_uishot path/to/Cry.vst3 seconds [out]
+//
+// Screenshots (v1.1.0 evidence): CRY_SHOT_PNG=file.png captures the editor window with ImageMagick
+// `import` at the end of the second cycle; CRY_SHOT_PITCH (semitones), CRY_SHOT_FORMANT (0 follow,
+// 1 hold) and CRY_SHOT_INOUT (1 in = LED lit, 0 out) set the state shown.
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
@@ -107,6 +111,10 @@ int main(int argc, char** argv) {
     ctrl->setParamNormalized(0, 0.5 + 5.0 / 24.0);
     ctrl->setParamNormalized(1, 1.0);
     if (draw) ctrl->setParamNormalized(3, 1.0);
+    if (const char* v = std::getenv("CRY_SHOT_PITCH")) ctrl->setParamNormalized(0, 0.5 + std::atof(v) / 24.0);
+    if (const char* v = std::getenv("CRY_SHOT_FORMANT")) ctrl->setParamNormalized(1, std::atof(v));
+    if (const char* v = std::getenv("CRY_SHOT_INOUT")) ctrl->setParamNormalized(3, std::atof(v) > 0.5 ? 0.0 : 1.0);
+    const char* shot = std::getenv("CRY_SHOT_PNG");
 
     if (std::getenv("GLIDE_NOVIEW")) return 0;
     Display* dpy = XOpenDisplay(nullptr);
@@ -126,6 +134,11 @@ int main(int argc, char** argv) {
         std::printf("ok: cycle %d editor attached %dx%d, %zu timers, %zu fds\n", cycle + 1, r.getWidth(), r.getHeight(), frame.timers.size(), frame.fds.size());
         std::fflush(stdout);
         frame.pump(dpy, cycle == 0 ? 0.3 : seconds);
+        if (shot && cycle == 1) {
+            char cmd[1024];
+            std::snprintf(cmd, sizeof cmd, "import -window 0x%lx '%s'", (unsigned long)win, shot);
+            std::printf("%s: screenshot %s\n", std::system(cmd) == 0 ? "ok" : "FAIL", shot);
+        }
         view->removed();
         view->setFrame(nullptr);
         view = nullptr;
