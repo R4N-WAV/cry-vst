@@ -9,12 +9,86 @@ set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES ON CACHE BOOL "" FORCE)  # builds the validator
 set(SMTG_ENABLE_VSTGUI_SUPPORT ${GLIDE_WITH_EDITOR} CACHE BOOL "" FORCE)
 set(SMTG_CREATE_PLUGIN_LINK OFF CACHE BOOL "" FORCE)
-set(SMTG_RUN_VST_VALIDATOR ON CACHE BOOL "" FORCE)
+if(MINGW AND GLIDE_WITH_EDITOR)
+  # The SDK's VSTGUI setup forces VSTGUI's standalone library on, which has no MinGW
+  # sources, and its hosting examples include an MSVC-only VSTGUI app. For MinGW we
+  # add VSTGUI ourselves (below) and build the validator from a GLIDE_WITH_EDITOR=OFF tree.
+  set(SMTG_ENABLE_VSTGUI_SUPPORT OFF CACHE BOOL "" FORCE)
+  set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(GLIDE_OWN_VSTGUI ON)
+endif()
+if(CMAKE_CROSSCOMPILING)
+  set(SMTG_RUN_VST_VALIDATOR OFF CACHE BOOL "" FORCE)   # run it under the target OS (or wine) instead
+else()
+  set(SMTG_RUN_VST_VALIDATOR ON CACHE BOOL "" FORCE)
+endif()
 
 set(vst3sdk_SOURCE_DIR ${GLIDE_VST3_SDK})
 list(APPEND CMAKE_MODULE_PATH "${GLIDE_VST3_SDK}/cmake/modules")
 add_subdirectory(${GLIDE_VST3_SDK} ${CMAKE_BINARY_DIR}/vst3sdk)
 smtg_enable_vst3_sdk()
+
+if(WIN32 AND NOT CMAKE_HOST_WIN32)
+  # Cross-compiling for Windows: the SDK's folder-icon step runs Windows' `attrib`.
+  # Copy the icon files without it (the icon is cosmetic only).
+  function(smtg_target_add_folder_icon target icon)
+    get_target_property(_pkg ${target} SMTG_PLUGIN_PACKAGE_PATH)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy ${icon} ${_pkg}/PlugIn.ico
+      COMMAND ${CMAKE_COMMAND} -E copy ${GLIDE_VST3_SDK}/cmake/templates/desktop.ini.in ${_pkg}/desktop.ini)
+  endfunction()
+  # moduleinfotool.exe is a Windows program: run it through the toolchain's emulator
+  # (wine) when there is one, otherwise skip moduleinfo.json (it is optional for hosts).
+  function(smtg_target_create_module_info_file target)
+    if(NOT CMAKE_CROSSCOMPILING_EMULATOR)
+      message(WARNING "No Windows emulator (wine): ${target} is built without moduleinfo.json")
+      return()
+    endif()
+    add_dependencies(${target} moduleinfotool)
+    get_target_property(_pkg ${target} SMTG_PLUGIN_PACKAGE_PATH)
+    add_custom_command(TARGET ${target} POST_BUILD
+      COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:moduleinfotool> -create -version ${PROJECT_VERSION}
+        -path "${_pkg}" -output "${_pkg}/Contents/Resources/moduleinfo.json"
+      WORKING_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+  endfunction()
+endif()
+
+if(MINGW)
+  # MinGW has no std::aligned_alloc; only the SDK's DataExchange utility uses it and
+  # Glide does not, so leave it out of the sdk library.
+  get_target_property(_sdk_srcs sdk SOURCES)
+  list(FILTER _sdk_srcs EXCLUDE REGEX "dataexchange\\.cpp$")
+  set_target_properties(sdk PROPERTIES SOURCES "${_sdk_srcs}")
+endif()
+
+if(GLIDE_OWN_VSTGUI)
+  set(VSTGUI_STANDALONE OFF)
+  set(VSTGUI_STANDALONE_EXAMPLES OFF)
+  set(VSTGUI_TOOLS OFF)
+  set(VSTGUI_DISABLE_UNITTESTS 1)
+  set(_vg ${GLIDE_VST3_SDK}/vstgui4)
+  add_subdirectory(${_vg}/vstgui ${CMAKE_BINARY_DIR}/VSTGUI.build)
+  # mingw-w64's dwrite_3.h names the IDWriteFontSet overloads differently; Glide ships no
+  # custom fonts, so build without VSTGUI's custom-font loader.
+  target_compile_definitions(vstgui PRIVATE VSTGUI_WIN32_CUSTOMFONT_SUPPORT=0)
+  # MSVC's Concurrency Runtime (<ppltasks.h>) is not in mingw-w64: use a small shim.
+  target_include_directories(vstgui BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/mingw)
+  set_source_files_properties(${_vg}/vstgui/lib/platform/win32/win32directcomposition.cpp
+    TARGET_DIRECTORY vstgui PROPERTIES
+    COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/mingw/glide_mingw_dcomp_shim.h")
+  set_source_files_properties(${_vg}/vstgui/lib/platform/win32/win32frame.cpp
+    TARGET_DIRECTORY vstgui PROPERTIES COMPILE_OPTIONS "-include;codecvt;-include;locale")
+  add_library(vstgui_support STATIC
+    ${_vg}/vstgui/plugin-bindings/vst3groupcontroller.cpp
+    ${_vg}/vstgui/plugin-bindings/vst3padcontroller.cpp
+    ${_vg}/vstgui/plugin-bindings/vst3editor.cpp
+    ${GLIDE_VST3_SDK}/public.sdk/source/vst/vstguieditor.cpp)
+  target_link_libraries(vstgui_support PUBLIC base vstgui vstgui_uidescription)
+  target_include_directories(vstgui_support PUBLIC ${_vg})
+  # MSVC links these through #pragma comment(lib); MinGW needs them listed.
+  target_link_libraries(vstgui PUBLIC d2d1 dwrite d3d11 dxgi dcomp windowscodecs opengl32 imm32
+    shlwapi dwmapi ole32 oleaut32 uuid comdlg32 shell32 user32 gdi32 winmm)
+endif()
 
 set(glide_plugin_sources
   source/glide_entry.cpp

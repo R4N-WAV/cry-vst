@@ -1,0 +1,77 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  VST3_SDK_TAG: v3.8.1_build_84
+
+jobs:
+  windows-msvc:
+    name: Windows x64 (MSVC) - build, engine tests, SDK validator, host harness
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch VST3 SDK (MIT)
+        shell: bash
+        run: git clone --recursive --shallow-submodules --depth 1 --branch "$VST3_SDK_TAG" https://github.com/steinbergmedia/vst3sdk.git "$RUNNER_TEMP/vst3sdk"
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
+
+      - name: Build (the SDK validator runs as a post-build step of Glide)
+        run: cmake --build build --config Release --target glide_tests glide_render validator Glide glide_hosttest --parallel
+
+      - name: Engine tests
+        shell: bash
+        run: ./build/Release/glide_tests.exe | tee engine_tests.log
+
+      - name: SDK validator (explicit run, full log)
+        shell: bash
+        run: ./build/bin/Release/validator.exe build/VST3/Release/Glide.vst3 | tee validator.log
+
+      - name: Host harness on the built bundle (in-process, not a DAW)
+        shell: bash
+        run: ./build/bin/Release/glide_hosttest.exe build/VST3/Release/Glide.vst3 | tee hosttest.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Glide-vst3-windows-x64
+          path: |
+            build/VST3/Release/Glide.vst3
+            engine_tests.log
+            validator.log
+            hosttest.log
+
+  linux:
+    name: Linux x64 - build, engine tests, SDK validator, host harness, editor smoke test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build xvfb libgtkmm-3.0-dev libsqlite3-dev libxcb-util-dev \
+            libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libfontconfig1-dev libcairo2-dev libx11-xcb-dev libpango1.0-dev libxcb1-dev libx11-dev
+
+      - name: Fetch VST3 SDK (MIT)
+        run: git clone --recursive --shallow-submodules --depth 1 --branch "$VST3_SDK_TAG" https://github.com/steinbergmedia/vst3sdk.git "$RUNNER_TEMP/vst3sdk"
+
+      - name: Configure and build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
+          cmake --build build --target glide_tests glide_render Glide glide_hosttest glide_uishot
+
+      - name: Engine tests
+        run: ./build/glide_tests
+
+      - name: Host harness on the built bundle (in-process, not a DAW)
+        run: ./build/bin/Release/glide_hosttest build/VST3/Release/Glide.vst3
+
+      - name: Editor smoke test (opens/closes the editor twice under Xvfb)
+        run: xvfb-run -a ./build/bin/Release/glide_uishot build/VST3/Release/Glide.vst3 1 draw
