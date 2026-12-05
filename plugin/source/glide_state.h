@@ -8,13 +8,13 @@
 namespace Glide {
 
 struct ComponentState {
-    static constexpr uint32_t kMagic = 0x53444C47;  // 'GLDS'
+    static constexpr uint32_t kMagic = 0x53595243;  // 'CRYS'
     static constexpr uint32_t kVersion = 1;
     double pitchNorm = 0.5;
     double timbre = 0.0;
     int32_t mode = 0;
     int32_t bypass = 0;
-    int32_t quality = 0;
+    int32_t quality = 1;
     glide::DrawCurve curve = glide::DrawCurve::defaultCurve();
 
     bool write(Steinberg::IBStream* s) const;

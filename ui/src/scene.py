@@ -37,7 +37,7 @@ def args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     o = {"out": os.path.join(OUTDIR, "mockup.png"), "scale": 2.0, "samples": 128, "pitch": 0.0,
          "formant": "follow", "inout": "in", "palette": L["palette"], "border": "", "blend": "",
-         "exposure": -1.3}
+         "exposure": -1.3, "assets": "", "only": ""}
     i = 0
     while i < len(a):
         k = a[i][2:]
@@ -716,9 +716,81 @@ def setup_render(samples, out, exposure):
     sc.render.filepath = out
 
 
+def new_objects(fn, *a):
+    before = set(bpy.data.objects)
+    out = fn(*a)
+    return out, [o for o in bpy.data.objects if o not in before]
+
+
+def show(objs, on):
+    for o in objs:
+        if o.name.startswith(("slot", "pcone", "sw_cut")):
+            continue
+        o.hide_render = not on
+
+
+# Sprite regions in logical px: (x0, y0, x1, y1). Each sprite is an opaque crop of the full scene with the
+# control in one state; the plug-in draws it over the background with a feathered edge.
+SPRITES = {"knob": (212, 36, 324, 146), "inout": (28, 108, 126, 168), "switch": (408, 80, 468, 136)}
+KNOB_FRAMES = 97   # pitch -12 .. +12 st in 0.25 st steps
+
+
+def render_assets(o):
+    """Background and every control state for one palette, in one Blender session."""
+    d = os.path.abspath(o["assets"])
+    os.makedirs(d, exist_ok=True)
+    pal = palette(o["palette"])
+    build_panel(pal)
+    for i, (x, y) in enumerate(L["screws"]):
+        build_screw(x, y, [0.35, 1.1, 0.7, 0.15, 1.35][i % 5], pal)
+    knob = build_knob(0.0, pal)
+    _, io_in = new_objects(build_inout, True, pal)
+    _, io_out = new_objects(build_inout, False, pal)
+    _, sw_follow = new_objects(build_switch, False, pal)
+    _, sw_hold = new_objects(build_switch, True, pal)
+    build_lights_camera(o["scale"])
+    sc = bpy.context.scene
+    setup_render(o["samples"], "", o["exposure"])
+    sc.render.use_persistent_data = True
+    k = L["pitch"]
+
+    def border(r):
+        sc.render.use_border = r is not None
+        sc.render.use_crop_to_border = r is not None
+        if r:
+            x0, y0, x1, y1 = r
+            sc.render.border_min_x, sc.render.border_max_x = x0 / PW, x1 / PW
+            sc.render.border_min_y, sc.render.border_max_y = 1 - y1 / PH, 1 - y0 / PH
+
+    def shot(name):
+        sc.render.filepath = os.path.join(d, name)
+        bpy.ops.render.render(write_still=True)
+        print("rendered", name, flush=True)
+
+    only = o["only"].split(",") if o["only"] else ["bg", "inout", "switch", "knob"]
+    show(io_out, False); show(sw_hold, False)
+    if "bg" in only:
+        border(None); shot("bg.png")
+    if "inout" in only:
+        border(SPRITES["inout"]); shot("inout_in.png")
+        show(io_in, False); show(io_out, True); shot("inout_out.png"); show(io_out, False); show(io_in, True)
+    if "switch" in only:
+        border(SPRITES["switch"]); shot("switch_follow.png")
+        show(sw_follow, False); show(sw_hold, True); shot("switch_hold.png"); show(sw_hold, False); show(sw_follow, True)
+    if "knob" in only:
+        border(SPRITES["knob"])
+        for i in range(KNOB_FRAMES):
+            st = -k["range_st"] + 2 * k["range_st"] * i / (KNOB_FRAMES - 1)
+            knob.rotation_euler.z = -math.radians(st / k["range_st"] * k["sweep_deg"] / 2)
+            shot("knob_%03d.png" % i)
+
+
 def main():
     o = args()
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    if o["assets"]:
+        render_assets(o)
+        return
     pal = palette(o["palette"])
     build_panel(pal)
     for i, (x, y) in enumerate(L["screws"]):

@@ -4,7 +4,7 @@
 #include "version.h"
 #include "public.sdk/source/main/pluginfactory.h"
 
-#define stringPluginName "Glide"
+#define stringPluginName "Cry"
 
 BEGIN_FACTORY_DEF(GLIDE_VENDOR, GLIDE_URL, GLIDE_EMAIL)
 

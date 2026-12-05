@@ -1,10 +1,10 @@
-// glide_uishot (Linux only) - opens the Glide editor inside a bare X11 window
+// glide_uishot (Linux only) - opens the Cry editor inside a bare X11 window
 // through the SDK hosting classes, pumps a minimal IRunLoop for a while so the
 // editor can draw, then exits. Run under xvfb-run and capture the screen with
 // ImageMagick `import` to get a screenshot. This is a smoke test of the editor,
 // NOT a DAW test.
 //
-//   glide_uishot path/to/Glide.vst3 seconds [draw]
+//   glide_uishot path/to/Cry.vst3 seconds [out]
 #include "public.sdk/source/vst/hosting/hostclasses.h"
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
@@ -85,9 +85,9 @@ private:
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) { std::printf("usage: glide_uishot Glide.vst3 seconds [draw]\n"); return 2; }
+    if (argc < 3) { std::printf("usage: glide_uishot Cry.vst3 seconds [out]\n"); return 2; }
     const double seconds = std::atof(argv[2]);
-    const bool draw = argc > 3 && std::strcmp(argv[3], "draw") == 0;
+    const bool draw = argc > 3 && std::strcmp(argv[3], "out") == 0;
     std::string err;
     auto module = VST3::Hosting::Module::create(argv[1], err);
     if (!module) { std::printf("cannot load: %s\n", err.c_str()); return 1; }
@@ -103,23 +103,10 @@ int main(int argc, char** argv) {
         if (ci.category() == kVstAudioEffectClass) { provider = owned(new PlugProvider(factory, ci, true)); break; }
     if (!provider || !provider->initialize()) { std::printf("init failed\n"); return 1; }
     IPtr<IEditController> ctrl = provider->getControllerPtr();
-    // show some non-default state
-    ctrl->setParamNormalized(0, 0.5 + 3.5 / 48.0);   // +3.50 st on the host lane
-    ctrl->setParamNormalized(1, 0.0);
-    if (draw) {
-        // a violin-style scoop-and-hold curve, delivered as component state like a project load
-        Glide::ComponentState st;
-        st.pitchNorm = 0.5 + 3.5 / 48.0;
-        st.mode = 1;
-        st.curve.points = {{0.0, -2.0, glide::SegmentShape::Curved, 0.7}, {0.5, 0.0, glide::SegmentShape::Hold, 0.5},
-                           {1.5, 0.0, glide::SegmentShape::Linear, 0.5}, {2.0, 5.0, glide::SegmentShape::Hold, 0.5},
-                           {3.0, 5.0, glide::SegmentShape::Curved, 0.5}, {3.75, 0.0, glide::SegmentShape::Hold, 0.5}};
-        auto* ms = new MemoryStream;
-        st.write(ms);
-        ms->seek(0, IBStream::kIBSeekSet, nullptr);
-        if (ctrl->setComponentState(ms) != kResultOk) std::printf("FAIL: setComponentState\n");
-        ms->release();
-    }
+    // show some non-default state: +5 st, FORMANT HOLD, IN/OUT out ("out" argument)
+    ctrl->setParamNormalized(0, 0.5 + 5.0 / 24.0);
+    ctrl->setParamNormalized(1, 1.0);
+    if (draw) ctrl->setParamNormalized(3, 1.0);
 
     if (std::getenv("GLIDE_NOVIEW")) return 0;
     Display* dpy = XOpenDisplay(nullptr);

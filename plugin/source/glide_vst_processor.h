@@ -53,12 +53,12 @@ private:
     // parameters as last applied (audio thread)
     int mode_ = 0, modeChangeOffset_ = -1, newMode_ = 0;
     bool bypass_ = false;
-    int quality_ = 0;
+    int quality_ = 1;   // Cry always runs the Max engine
     double timbreNorm_ = 0.0;
     // state hand-off: setState (non-audio) -> audio thread, and mirrors for getState
     std::atomic<bool> stateDirty_{false};
     std::atomic<double> pitchNormShared_{0.5}, timbreShared_{0.0};
-    std::atomic<int> modeShared_{0}, bypassShared_{0}, qualityShared_{0};
+    std::atomic<int> modeShared_{0}, bypassShared_{0}, qualityShared_{1};
     double lastCmdSt_ = 0.0;
 
     double sampleRate_ = 48000.0;

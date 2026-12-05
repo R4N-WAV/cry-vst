@@ -1,6 +1,5 @@
-// Glide VST3 - edit controller.
+// Cry VST3 - edit controller.
 #pragma once
-#include "glide/draw_curve.h"
 #include "public.sdk/source/vst/vsteditcontroller.h"
 #include <functional>
 #include <string>
@@ -17,13 +16,6 @@ public:
     Steinberg::Vst::ParamValue toNormalized(Steinberg::Vst::ParamValue plain) const override;
 };
 
-class TimbreParameter : public Steinberg::Vst::Parameter {
-public:
-    TimbreParameter(Steinberg::Vst::ParamID id, Steinberg::int32 flags, const Steinberg::Vst::TChar* title);
-    void toString(Steinberg::Vst::ParamValue normValue, Steinberg::Vst::String128 string) const override;
-    bool fromString(const Steinberg::Vst::TChar* string, Steinberg::Vst::ParamValue& normValue) const override;
-};
-
 // Text helpers shared by the parameter and the editor (exposed for tests).
 std::string formatSemitones(double st);
 bool parseSemitones(const std::string& text, double& st);
@@ -38,17 +30,17 @@ public:
     Steinberg::tresult PLUGIN_API getState(Steinberg::IBStream* state) override;
     Steinberg::IPlugView* PLUGIN_API createView(Steinberg::FIDString name) override;
 
-    // Editor access
-    const glide::DrawCurve& curve() const { return curve_; }
-    void setCurve(const glide::DrawCurve& c);    // sanitizes, sends to processor
     void editParam(Steinberg::Vst::ParamID id, double normalized);  // begin/perform/end
     int latencySamples() const { return latency_; }
-    double editorBeatsVisible = 4.0, editorRangeSt = 12.0;   // editor-only state (persisted by controller)
-    std::function<void()> onCurveReplaced;   // editor hook (state loads)
+
+    // Theme: per instance (controller state); the theme changed last becomes the default of new instances.
+    int theme() const { return theme_; }
+    void setTheme(int theme);                 // user changed it (secret switch): saved globally, project dirty
+    std::function<void()> onThemeChanged;     // editor hook
 
 private:
-    glide::DrawCurve curve_ = glide::DrawCurve::defaultCurve();
     int latency_ = 0;
+    int theme_ = 0;
 };
 
 } // namespace Glide

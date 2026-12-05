@@ -1,4 +1,4 @@
-# Glide VST3 plug-in. Configure from the repository root with
+# Cry VST3 plug-in (built on the Glide engine). Configure from the repository root with
 #   -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_VST3_SDK=/path/to/vst3sdk
 if(NOT GLIDE_VST3_SDK)
   message(FATAL_ERROR "Set GLIDE_VST3_SDK to the VST3 SDK root (tested: v3.8.1_build_84, MIT)")
@@ -82,7 +82,10 @@ if(GLIDE_OWN_VSTGUI)
     ${_vg}/vstgui/plugin-bindings/vst3groupcontroller.cpp
     ${_vg}/vstgui/plugin-bindings/vst3padcontroller.cpp
     ${_vg}/vstgui/plugin-bindings/vst3editor.cpp
-    ${GLIDE_VST3_SDK}/public.sdk/source/vst/vstguieditor.cpp)
+    ${GLIDE_VST3_SDK}/public.sdk/source/vst/vstguieditor.cpp
+    ${GLIDE_VST3_SDK}/public.sdk/source/vst/vstgui_win32_bundle_support.cpp)
+  # bitmaps are loaded from the bundle's Resources folder
+  target_compile_definitions(vstgui_support PUBLIC SMTG_MODULE_IS_BUNDLE=1)
   target_link_libraries(vstgui_support PUBLIC base vstgui vstgui_uidescription)
   target_include_directories(vstgui_support PUBLIC ${_vg})
   # MSVC links these through #pragma comment(lib); MinGW needs them listed.
@@ -91,6 +94,8 @@ if(GLIDE_OWN_VSTGUI)
 endif()
 
 set(glide_plugin_sources
+  source/cry_theme.cpp
+  source/cry_theme.h
   source/glide_entry.cpp
   source/glide_ids.h
   source/glide_state.cpp
@@ -102,20 +107,32 @@ set(glide_plugin_sources
   source/version.h
 )
 if(GLIDE_WITH_EDITOR)
-  list(APPEND glide_plugin_sources source/glide_editor.cpp source/glide_editor.h)
+  list(APPEND glide_plugin_sources source/cry_editor.cpp source/cry_editor.h source/cry_layout.h)
 endif()
 
-smtg_add_vst3plugin(Glide ${glide_plugin_sources})
-target_compile_features(Glide PUBLIC cxx_std_20)
-target_link_libraries(Glide PRIVATE sdk glide_engine)
+smtg_add_vst3plugin(Cry ${glide_plugin_sources})
+target_compile_features(Cry PUBLIC cxx_std_20)
+target_link_libraries(Cry PRIVATE sdk glide_engine)
 if(GLIDE_WITH_EDITOR)
-  target_link_libraries(Glide PRIVATE vstgui_support)
-  target_compile_definitions(Glide PRIVATE GLIDE_WITH_EDITOR=1)
+  target_link_libraries(Cry PRIVATE vstgui_support)
+  target_compile_definitions(Cry PRIVATE GLIDE_WITH_EDITOR=1)
+  # The rendered panel: one set of bitmaps per theme, in the bundle's Resources folder.
+  set(_themes cobalt cerulean steel ultramarine)
+  set(cry_resources "")
+  foreach(_t ${_themes})
+    foreach(_k bg knob inout switch)
+      list(APPEND cry_resources resource/${_k}_${_t}.png)
+    endforeach()
+  endforeach()
+  smtg_target_add_plugin_resources(Cry RESOURCES ${cry_resources})
+endif()
+if(APPLE)
+  target_link_libraries(Cry PRIVATE "-framework ApplicationServices")   # key state for the theme switch
 endif()
 if(SMTG_WIN)
-  target_sources(Glide PRIVATE resource/win32resource.rc)
+  target_sources(Cry PRIVATE resource/win32resource.rc)
 endif()
-smtg_target_configure_version_file(Glide)
+smtg_target_configure_version_file(Cry)
 
 # In-process host harness for the built bundle (not a DAW test).
 set(_hp ${GLIDE_VST3_SDK}/public.sdk/source)

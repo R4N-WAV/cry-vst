@@ -129,7 +129,7 @@ tresult PLUGIN_API GlideVstProcessor::setState(IBStream* state) {
     ComponentState st;
     if (!st.read(state)) return kResultFalse;
     pitchNormShared_ = st.pitchNorm; timbreShared_ = st.timbre;
-    modeShared_ = st.mode; bypassShared_ = st.bypass; qualityShared_ = st.quality;
+    modeShared_ = 0; bypassShared_ = st.bypass; qualityShared_ = 1;   // Cry: DAW source, Max quality
     stateCurve_ = st.curve;
     publishCurve(new glide::DrawCurve(st.curve));
     stateDirty_ = true;   // applied on the audio thread at the next process call
@@ -165,14 +165,8 @@ void GlideVstProcessor::readParameters(ProcessData& data) {
             for (int32 k = 0; k < pc; ++k)
                 if (q->getPoint(k, off, v) == kResultOk && timbrePts_.size() < timbrePts_.capacity()) timbrePts_.push_back({off, v});
             break;
-        case kModeId:
-            if (q->getPoint(pc - 1, off, v) == kResultOk && std::isfinite(v)) { newMode_ = v >= 0.5 ? 1 : 0; modeChangeOffset_ = std::max<int32>(0, off); }
-            break;
         case kBypassId:
             if (q->getPoint(pc - 1, off, v) == kResultOk && std::isfinite(v)) bypass_ = v >= 0.5;
-            break;
-        case kQualityId:
-            if (q->getPoint(pc - 1, off, v) == kResultOk && std::isfinite(v)) quality_ = v >= 0.5 ? 1 : 0;
             break;
         default: break;   // unknown / invalid IDs are ignored
         }
@@ -222,7 +216,7 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
         for (auto& p : pitchPts_) if (p.offset >= done && p.offset < done + m) subP_.push_back({p.offset - done, p.normalized});
         for (auto& p : timbrePts_) if (p.offset >= done && p.offset < done + m) subT_.push_back({p.offset - done, p.normalized});
         pitchLane_.render(subP_, std::span<double>(normBuf_.data(), m), scratch_);
-        for (int32 i = 0; i < m; ++i) dawSt_[i] = glide::normalizedToSemitones(normBuf_[i]);
+        for (int32 i = 0; i < m; ++i) dawSt_[i] = cryNormToSt(normBuf_[i]);
         timbreLane_.render(subT_, std::span<double>(timbreBuf_.data(), m), scratch_);
         glide::TransportInfo trs = tr;
         if (done > 0) trs.ppq = drawClock_.beat();
@@ -263,7 +257,7 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
     if (mode_ && !tr.playing) status |= kStatusStopped;
     if (overloadHold_ > 0) status |= kStatusOverload;
     if (IParameterChanges* outCh = data.outputParameterChanges) {
-        const double cur = glide::semitonesToNormalized(lastCmdSt_);
+        const double cur = cryStToNorm(lastCmdSt_);
         int32 idx = 0;
         if (cur != lastPitchSent_) {
             if (IParamValueQueue* q = outCh->addParameterData(kCurrentPitchId, idx)) { int32 pi; q->addPoint(n - 1, cur, pi); lastPitchSent_ = cur; }

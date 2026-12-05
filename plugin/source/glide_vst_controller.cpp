@@ -1,5 +1,5 @@
 #include "glide_vst_controller.h"
-#include "glide/pitch_math.h"
+#include "cry_theme.h"
 #include "glide_ids.h"
 #include "glide_state.h"
 #include "base/source/fstreamer.h"
@@ -15,7 +15,7 @@
 #include "base/source/fobject.h"
 
 #if GLIDE_WITH_EDITOR
-#include "glide_editor.h"
+#include "cry_editor.h"
 #endif
 
 using namespace Steinberg;
@@ -53,7 +53,7 @@ bool parseSemitones(const std::string& text, double& st) {
     double v = 0.0;
     auto res = std::from_chars(b, e, v);
     if (res.ec != std::errc() || res.ptr != e || !std::isfinite(v)) return false;
-    st = std::clamp(v * scale, -glide::kPitchRangeSt, glide::kPitchRangeSt);
+    st = std::clamp(v * scale, -kCryRangeSt, kCryRangeSt);
     return true;
 }
 
@@ -80,67 +80,30 @@ PitchParameter::PitchParameter(ParamID id, int32 flags, const TChar* title) {
     setNormalized(0.5);
 }
 void PitchParameter::toString(ParamValue v, String128 string) const {
-    toTChar(formatSemitones(glide::normalizedToSemitones(v)), string);
+    toTChar(formatSemitones(cryNormToSt(v)), string);
 }
 bool PitchParameter::fromString(const TChar* string, ParamValue& v) const {
     double st;
     if (!parseSemitones(toUtf8(string), st)) return false;
-    v = glide::semitonesToNormalized(st);
+    v = cryStToNorm(st);
     return true;
 }
-ParamValue PitchParameter::toPlain(ParamValue v) const { return glide::normalizedToSemitones(v); }
-ParamValue PitchParameter::toNormalized(ParamValue p) const { return glide::semitonesToNormalized(p); }
-
-TimbreParameter::TimbreParameter(ParamID id, int32 flags, const TChar* title) {
-    info.id = id;
-    UString(info.title, str16BufferSize(String128)).assign(title);
-    UString(info.shortTitle, str16BufferSize(String128)).assign(STR16("Timbre"));
-    UString(info.units, str16BufferSize(String128)).assign(STR16("%"));
-    info.stepCount = 0;
-    info.defaultNormalizedValue = 0.0;
-    info.flags = flags;
-    info.unitId = kRootUnitId;
-    setNormalized(0.0);
-}
-void TimbreParameter::toString(ParamValue v, String128 string) const {
-    char buf[48];
-    const int pct = int(std::lround(v * 100.0));
-    if (pct == 0) std::snprintf(buf, sizeof buf, "Sampled");
-    else if (pct == 100) std::snprintf(buf, sizeof buf, "Natural");
-    else std::snprintf(buf, sizeof buf, "%d%% Natural", pct);
-    toTChar(buf, string);
-}
-bool TimbreParameter::fromString(const TChar* string, ParamValue& v) const {
-    std::string s = toUtf8(string);
-    std::string l = s;
-    std::transform(l.begin(), l.end(), l.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    if (l.find("sampled") != std::string::npos) { v = 0; return true; }
-    if (l == "natural") { v = 1; return true; }
-    double x = 0;
-    const char* b = l.data();
-    auto res = std::from_chars(b, b + l.size(), x);
-    if (res.ec != std::errc() || !std::isfinite(x)) return false;
-    v = std::clamp(x / 100.0, 0.0, 1.0);
-    return true;
-}
+ParamValue PitchParameter::toPlain(ParamValue v) const { return cryNormToSt(v); }
+ParamValue PitchParameter::toNormalized(ParamValue p) const { return cryStToNorm(p); }
 
 tresult PLUGIN_API GlideVstController::initialize(FUnknown* context) {
     const tresult res = EditController::initialize(context);
     if (res != kResultOk) return res;
     parameters.addParameter(new PitchParameter(kPitchId, ParameterInfo::kCanAutomate, STR16("Pitch")));
-    parameters.addParameter(new TimbreParameter(kTimbreId, ParameterInfo::kCanAutomate, STR16("Timbre")));
-    auto* mode = new StringListParameter(STR16("Mode"), kModeId, nullptr, ParameterInfo::kCanAutomate | ParameterInfo::kIsList);
-    mode->appendString(STR16("DAW"));
-    mode->appendString(STR16("DRAW"));
-    parameters.addParameter(mode);
-    parameters.addParameter(STR16("Bypass"), nullptr, 1, 0, ParameterInfo::kCanAutomate | ParameterInfo::kIsBypass, kBypassId);
-    auto* q = new StringListParameter(STR16("Playback quality"), kQualityId, nullptr, ParameterInfo::kIsList);
-    q->appendString(STR16("Online"));
-    q->appendString(STR16("Max audition"));
-    parameters.addParameter(q);
+    auto* formant = new StringListParameter(STR16("Formant"), kTimbreId, nullptr, ParameterInfo::kCanAutomate | ParameterInfo::kIsList);
+    formant->appendString(STR16("Follow"));   // 0: formants follow the pitch (sampled timbre)
+    formant->appendString(STR16("Hold"));     // 1: formants held (natural timbre)
+    parameters.addParameter(formant);
+    parameters.addParameter(STR16("In/Out"), nullptr, 1, 0, ParameterInfo::kCanAutomate | ParameterInfo::kIsBypass, kBypassId);
     auto* cur = new PitchParameter(kCurrentPitchId, ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden, STR16("Applied pitch"));
     parameters.addParameter(cur);
     parameters.addParameter(STR16("Status"), nullptr, 0, 0, ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden, kStatusId);
+    theme_ = Cry::loadLastTheme();   // a new instance starts in the theme changed last; a project load overrides it
     return kResultOk;
 }
 
@@ -148,43 +111,36 @@ tresult PLUGIN_API GlideVstController::setComponentState(IBStream* state) {
     ComponentState st;
     if (!st.read(state)) return kResultFalse;
     setParamNormalized(kPitchId, st.pitchNorm);
-    setParamNormalized(kTimbreId, st.timbre);
-    setParamNormalized(kModeId, st.mode);
+    setParamNormalized(kTimbreId, st.timbre >= 0.5 ? 1.0 : 0.0);
     setParamNormalized(kBypassId, st.bypass);
-    setParamNormalized(kQualityId, st.quality);
-    curve_ = st.curve;
-    if (onCurveReplaced) onCurveReplaced();
     return kResultOk;
 }
 
-// Controller state: editor-only view settings (do not affect sound).
+// Controller state: the instance's theme (view only, does not affect sound).
+static constexpr uint32 kCtrlMagic = 0x45595243;   // 'CRYE'
 tresult PLUGIN_API GlideVstController::setState(IBStream* state) {
     IBStreamer r(state, kLittleEndian);
     uint32 magic = 0, ver = 0;
-    double beats = 4, range = 12;
-    if (!r.readInt32u(magic) || magic != 0x45444C47 || !r.readInt32u(ver) || ver != 1) return kResultFalse;
-    if (!r.readDouble(beats) || !r.readDouble(range)) return kResultFalse;
-    if (std::isfinite(beats) && beats > 0 && beats <= 64) editorBeatsVisible = beats;
-    if (std::isfinite(range) && range >= 1 && range <= 24) editorRangeSt = range;
+    int32 theme = 0;
+    if (!r.readInt32u(magic) || magic != kCtrlMagic || !r.readInt32u(ver) || ver != 1 || !r.readInt32(theme)) return kResultFalse;
+    if (theme >= 0 && theme < Cry::kThemeCount && theme != theme_) {
+        theme_ = theme;
+        if (onThemeChanged) onThemeChanged();
+    }
     return kResultOk;
 }
 tresult PLUGIN_API GlideVstController::getState(IBStream* state) {
     IBStreamer w(state, kLittleEndian);
-    return (w.writeInt32u(0x45444C47) && w.writeInt32u(1) && w.writeDouble(editorBeatsVisible) && w.writeDouble(editorRangeSt)) ? kResultOk : kResultFalse;
+    return (w.writeInt32u(kCtrlMagic) && w.writeInt32u(1) && w.writeInt32(theme_)) ? kResultOk : kResultFalse;
 }
 
-void GlideVstController::setCurve(const glide::DrawCurve& c) {
-    curve_ = c;
-    curve_.sanitize();
-    const auto blob = curve_.serialize();
-    if (IMessage* msg = allocateMessage()) {
-        msg->setMessageID(kMsgCurve);
-        msg->getAttributes()->setBinary(kMsgCurveAttr, blob.data(), uint32(blob.size()));
-        sendMessage(msg);
-        msg->release();
-    }
-    // Ask the host to mark the project dirty (sound-affecting change).
-    if (FUnknownPtr<IComponentHandler2> h2(componentHandler); h2) h2->setDirty(true);
+void GlideVstController::setTheme(int theme) {
+    if (theme < 0 || theme >= Cry::kThemeCount) return;
+    Cry::saveLastTheme(theme);   // newest change wins for the next new instance, even if unchanged here
+    if (theme == theme_) return;
+    theme_ = theme;
+    if (onThemeChanged) onThemeChanged();
+    if (FUnknownPtr<IComponentHandler2> h2(componentHandler); h2) h2->setDirty(true);   // saved with the project
 }
 
 void GlideVstController::editParam(ParamID id, double normalized) {
@@ -197,7 +153,7 @@ void GlideVstController::editParam(ParamID id, double normalized) {
 
 IPlugView* PLUGIN_API GlideVstController::createView(FIDString name) {
 #if GLIDE_WITH_EDITOR
-    if (FIDStringsEqual(name, ViewType::kEditor)) return new GlideEditor(this);
+    if (FIDStringsEqual(name, ViewType::kEditor)) return new CryEditor(this);
 #else
     (void)name;
 #endif
