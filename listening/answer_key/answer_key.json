@@ -1,0 +1,963 @@
+{
+  "seed": 1427289905,
+  "commit": "c0a4492",
+  "target_lufs": -20.0,
+  "peak_ceiling_dbfs": -1.0,
+  "items": [
+    {
+      "folder": "01_violin_up3",
+      "title": "Violin A4: slow +3 st bend, hold, return to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/violin_up3/source.wav",
+      "curve": "fixtures/violin_up3/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -18.78,
+      "letters": {
+        "A": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -18.88,
+          "gain_db": -1.12,
+          "command": "build/glide_render --in fixtures/violin_up3/source.wav --out work/listening_tmp/01_violin_up3__frame_const.wav --curve fixtures/violin_up3/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.8805,
+            "realtimeFactor": 0.72,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 382,
+              "identityFrames": 97,
+              "regions": 26486,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        },
+        "B": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -18.77,
+          "gain_db": -1.23,
+          "command": "build/glide_render --in fixtures/violin_up3/source.wav --out work/listening_tmp/01_violin_up3__glide_online.wav --curve fixtures/violin_up3/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 1.1488,
+            "realtimeFactor": 0.287,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 378,
+              "identityFrames": 161,
+              "regions": 22958,
+              "peaks": 35720,
+              "births": 1525,
+              "onsets": 0
+            }
+          }
+        },
+        "C": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -18.74,
+          "gain_db": -1.26,
+          "command": "build/glide_render --in fixtures/violin_up3/source.wav --out work/listening_tmp/01_violin_up3__wsola.wav --curve fixtures/violin_up3/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.6996,
+            "realtimeFactor": 0.175
+          }
+        },
+        "D": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -18.78,
+          "gain_db": -1.22,
+          "command": "build/glide_render --in fixtures/violin_up3/source.wav --out work/listening_tmp/01_violin_up3__glide_max.wav --curve fixtures/violin_up3/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.2305,
+            "realtimeFactor": 0.558,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 160,
+              "regions": 26113,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        },
+        "E": {
+          "variant": "ideal_sampled",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, body moves with the notes",
+          "lufs_before_matching": -18.74,
+          "gain_db": -1.26,
+          "file": "fixtures/violin_up3/ref_sampled.wav"
+        }
+      }
+    },
+    {
+      "folder": "02_violin_down3",
+      "title": "Violin A4: slow -3 st bend, hold, return to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/violin_down3/source.wav",
+      "curve": "fixtures/violin_down3/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -18.78,
+      "letters": {
+        "A": {
+          "variant": "ideal_sampled",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, body moves with the notes",
+          "lufs_before_matching": -18.8,
+          "gain_db": -1.2,
+          "file": "fixtures/violin_down3/ref_sampled.wav"
+        },
+        "B": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -18.84,
+          "gain_db": -1.16,
+          "command": "build/glide_render --in fixtures/violin_down3/source.wav --out work/listening_tmp/02_violin_down3__glide_online.wav --curve fixtures/violin_down3/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 1.0175,
+            "realtimeFactor": 0.254,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 378,
+              "identityFrames": 172,
+              "regions": 22929,
+              "peaks": 35720,
+              "births": 1525,
+              "onsets": 0
+            }
+          }
+        },
+        "C": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -18.79,
+          "gain_db": -1.21,
+          "command": "build/glide_render --in fixtures/violin_down3/source.wav --out work/listening_tmp/02_violin_down3__wsola.wav --curve fixtures/violin_down3/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.588,
+            "realtimeFactor": 0.147
+          }
+        },
+        "D": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -18.92,
+          "gain_db": -1.08,
+          "command": "build/glide_render --in fixtures/violin_down3/source.wav --out work/listening_tmp/02_violin_down3__frame_const.wav --curve fixtures/violin_down3/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.9215,
+            "realtimeFactor": 0.73,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 382,
+              "identityFrames": 97,
+              "regions": 26650,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        },
+        "E": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -18.84,
+          "gain_db": -1.16,
+          "command": "build/glide_render --in fixtures/violin_down3/source.wav --out work/listening_tmp/02_violin_down3__glide_max.wav --curve fixtures/violin_down3/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.1521,
+            "realtimeFactor": 0.538,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 172,
+              "regions": 26153,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "folder": "03_violin_newnote",
+      "title": "Violin: +2 st held across a re-bowed new note (A4 -> C5), return to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/violin_newnote/source.wav",
+      "curve": "fixtures/violin_newnote/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -18.82,
+      "letters": {
+        "A": {
+          "variant": "ideal_sampled",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, body moves with the notes",
+          "lufs_before_matching": -18.78,
+          "gain_db": -1.22,
+          "file": "fixtures/violin_newnote/ref_sampled.wav"
+        },
+        "B": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -18.77,
+          "gain_db": -1.23,
+          "command": "build/glide_render --in fixtures/violin_newnote/source.wav --out work/listening_tmp/03_violin_newnote__wsola.wav --curve fixtures/violin_newnote/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.6639,
+            "realtimeFactor": 0.158
+          }
+        },
+        "C": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -18.9,
+          "gain_db": -1.1,
+          "command": "build/glide_render --in fixtures/violin_newnote/source.wav --out work/listening_tmp/03_violin_newnote__frame_const.wav --curve fixtures/violin_newnote/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 3.7562,
+            "realtimeFactor": 0.894,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 401,
+              "identityFrames": 80,
+              "regions": 36249,
+              "peaks": 37832,
+              "births": 1745,
+              "onsets": 0
+            }
+          }
+        },
+        "D": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -18.83,
+          "gain_db": -1.17,
+          "command": "build/glide_render --in fixtures/violin_newnote/source.wav --out work/listening_tmp/03_violin_newnote__glide_max.wav --curve fixtures/violin_newnote/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.4986,
+            "realtimeFactor": 0.595,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 401,
+              "identityFrames": 117,
+              "regions": 36126,
+              "peaks": 37832,
+              "births": 1745,
+              "onsets": 0
+            }
+          }
+        },
+        "E": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -18.82,
+          "gain_db": -1.18,
+          "command": "build/glide_render --in fixtures/violin_newnote/source.wav --out work/listening_tmp/03_violin_newnote__glide_online.wav --curve fixtures/violin_newnote/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 1.4505,
+            "realtimeFactor": 0.345,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 397,
+              "identityFrames": 116,
+              "regions": 32268,
+              "peaks": 37517,
+              "births": 1635,
+              "onsets": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "folder": "04_violin_scoop",
+      "title": "Violin: fast +2 scoop, abrupt stop, fast -2/+2 reversal, return to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/violin_scoop/source.wav",
+      "curve": "fixtures/violin_scoop/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -18.78,
+      "letters": {
+        "A": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -18.79,
+          "gain_db": -1.21,
+          "command": "build/glide_render --in fixtures/violin_scoop/source.wav --out work/listening_tmp/04_violin_scoop__glide_max.wav --curve fixtures/violin_scoop/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 1.4481,
+            "realtimeFactor": 0.362,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 187,
+              "regions": 19954,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        },
+        "B": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -18.79,
+          "gain_db": -1.21,
+          "command": "build/glide_render --in fixtures/violin_scoop/source.wav --out work/listening_tmp/04_violin_scoop__glide_online.wav --curve fixtures/violin_scoop/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 0.7624,
+            "realtimeFactor": 0.191,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 378,
+              "identityFrames": 190,
+              "regions": 16863,
+              "peaks": 35720,
+              "births": 1525,
+              "onsets": 0
+            }
+          }
+        },
+        "C": {
+          "variant": "ideal_sampled",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, body moves with the notes",
+          "lufs_before_matching": -18.77,
+          "gain_db": -1.23,
+          "file": "fixtures/violin_scoop/ref_sampled.wav"
+        },
+        "D": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -18.79,
+          "gain_db": -1.21,
+          "command": "build/glide_render --in fixtures/violin_scoop/source.wav --out work/listening_tmp/04_violin_scoop__wsola.wav --curve fixtures/violin_scoop/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.5907,
+            "realtimeFactor": 0.148
+          }
+        },
+        "E": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -18.99,
+          "gain_db": -1.01,
+          "command": "build/glide_render --in fixtures/violin_scoop/source.wav --out work/listening_tmp/04_violin_scoop__frame_const.wav --curve fixtures/violin_scoop/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.1142,
+            "realtimeFactor": 0.529,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 382,
+              "identityFrames": 88,
+              "regions": 20021,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "folder": "05_flute_up",
+      "title": "Flute D5: +2, then +7, return to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/flute_up/source.wav",
+      "curve": "fixtures/flute_up/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -20.26,
+      "letters": {
+        "A": {
+          "variant": "ideal_natural",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, fixed body",
+          "lufs_before_matching": -20.08,
+          "gain_db": 0.08,
+          "file": "fixtures/flute_up/ref_natural.wav"
+        },
+        "B": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -20.55,
+          "gain_db": 0.55,
+          "command": "build/glide_render --in fixtures/flute_up/source.wav --out work/listening_tmp/05_flute_up__frame_const.wav --curve fixtures/flute_up/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 3.5418,
+            "realtimeFactor": 0.885,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 382,
+              "identityFrames": 79,
+              "regions": 33458,
+              "peaks": 35978,
+              "births": 1696,
+              "onsets": 0
+            }
+          }
+        },
+        "C": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -20.1,
+          "gain_db": 0.1,
+          "command": "build/glide_render --in fixtures/flute_up/source.wav --out work/listening_tmp/05_flute_up__wsola.wav --curve fixtures/flute_up/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.7833,
+            "realtimeFactor": 0.196
+          }
+        },
+        "D": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -20.14,
+          "gain_db": 0.14,
+          "command": "build/glide_render --in fixtures/flute_up/source.wav --out work/listening_tmp/05_flute_up__glide_max.wav --curve fixtures/flute_up/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.2721,
+            "realtimeFactor": 0.568,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 122,
+              "regions": 33364,
+              "peaks": 35978,
+              "births": 1696,
+              "onsets": 0
+            }
+          }
+        },
+        "E": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -20.13,
+          "gain_db": 0.13,
+          "command": "build/glide_render --in fixtures/flute_up/source.wav --out work/listening_tmp/05_flute_up__glide_online.wav --curve fixtures/flute_up/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 1.1883,
+            "realtimeFactor": 0.297,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 378,
+              "identityFrames": 122,
+              "regions": 30007,
+              "peaks": 35691,
+              "births": 1662,
+              "onsets": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "folder": "06_flute_down",
+      "title": "Flute D5: -2, then -7, return to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/flute_down/source.wav",
+      "curve": "fixtures/flute_down/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -20.26,
+      "letters": {
+        "A": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -20.34,
+          "gain_db": 0.34,
+          "command": "build/glide_render --in fixtures/flute_down/source.wav --out work/listening_tmp/06_flute_down__wsola.wav --curve fixtures/flute_down/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.5227,
+            "realtimeFactor": 0.131
+          }
+        },
+        "B": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -20.4,
+          "gain_db": 0.4,
+          "command": "build/glide_render --in fixtures/flute_down/source.wav --out work/listening_tmp/06_flute_down__glide_online.wav --curve fixtures/flute_down/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 1.322,
+            "realtimeFactor": 0.33,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 378,
+              "identityFrames": 110,
+              "regions": 31267,
+              "peaks": 35691,
+              "births": 1662,
+              "onsets": 0
+            }
+          }
+        },
+        "C": {
+          "variant": "ideal_natural",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, fixed body",
+          "lufs_before_matching": -20.34,
+          "gain_db": 0.34,
+          "file": "fixtures/flute_down/ref_natural.wav"
+        },
+        "D": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -20.41,
+          "gain_db": 0.41,
+          "command": "build/glide_render --in fixtures/flute_down/source.wav --out work/listening_tmp/06_flute_down__glide_max.wav --curve fixtures/flute_down/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.5864,
+            "realtimeFactor": 0.647,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 110,
+              "regions": 34701,
+              "peaks": 35978,
+              "births": 1696,
+              "onsets": 0
+            }
+          }
+        },
+        "E": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -20.65,
+          "gain_db": 0.65,
+          "command": "build/glide_render --in fixtures/flute_down/source.wav --out work/listening_tmp/06_flute_down__frame_const.wav --curve fixtures/flute_down/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 3.8387,
+            "realtimeFactor": 0.96,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 382,
+              "identityFrames": 79,
+              "regions": 34869,
+              "peaks": 35978,
+              "births": 1696,
+              "onsets": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "folder": "07_bass808_up",
+      "title": "808 at 41 Hz: fast octave rise, re-trigger while held, fall to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/bass808_up/source.wav",
+      "curve": "fixtures/bass808_up/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -15.64,
+      "letters": {
+        "A": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -13.45,
+          "gain_db": -6.55,
+          "command": "build/glide_render --in fixtures/bass808_up/source.wav --out work/listening_tmp/07_bass808_up__wsola.wav --curve fixtures/bass808_up/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.8329,
+            "realtimeFactor": 0.26
+          }
+        },
+        "B": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -13.58,
+          "gain_db": -6.42,
+          "command": "build/glide_render --in fixtures/bass808_up/source.wav --out work/listening_tmp/07_bass808_up__frame_const.wav --curve fixtures/bass808_up/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 0.8629,
+            "realtimeFactor": 0.27,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 307,
+              "identityFrames": 50,
+              "regions": 7868,
+              "peaks": 1761,
+              "births": 170,
+              "onsets": 0
+            }
+          }
+        },
+        "C": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -13.52,
+          "gain_db": -6.48,
+          "command": "build/glide_render --in fixtures/bass808_up/source.wav --out work/listening_tmp/07_bass808_up__glide_max.wav --curve fixtures/bass808_up/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 0.4672,
+            "realtimeFactor": 0.146,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 307,
+              "identityFrames": 50,
+              "regions": 7796,
+              "peaks": 1761,
+              "births": 170,
+              "onsets": 0
+            }
+          }
+        },
+        "D": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -13.47,
+          "gain_db": -6.53,
+          "command": "build/glide_render --in fixtures/bass808_up/source.wav --out work/listening_tmp/07_bass808_up__glide_online.wav --curve fixtures/bass808_up/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 0.2462,
+            "realtimeFactor": 0.077,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 303,
+              "identityFrames": 50,
+              "regions": 6980,
+              "peaks": 1419,
+              "births": 191,
+              "onsets": 0
+            }
+          }
+        },
+        "E": {
+          "variant": "inpatch_bend",
+          "description": "IN-PATCH REFERENCE (hidden): the synthetic 808 patch bending its own oscillator before its drive",
+          "lufs_before_matching": -13.45,
+          "gain_db": -6.55,
+          "file": "fixtures/bass808_up/ref_natural.wav"
+        }
+      }
+    },
+    {
+      "folder": "08_bass808_down",
+      "title": "808 at 41 Hz: -5 st, re-trigger while held, return to 0",
+      "synthetic_source": true,
+      "dry": "fixtures/bass808_down/source.wav",
+      "curve": "fixtures/bass808_down/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -15.64,
+      "letters": {
+        "A": {
+          "variant": "glide_max",
+          "description": "Glide, proposed sample-varying engine, Max profile (= offline export)",
+          "lufs_before_matching": -16.94,
+          "gain_db": -3.06,
+          "command": "build/glide_render --in fixtures/bass808_down/source.wav --out work/listening_tmp/08_bass808_down__glide_max.wav --curve fixtures/bass808_down/curve.csv --engine spectral --quality max --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 0.5147,
+            "realtimeFactor": 0.161,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 307,
+              "identityFrames": 50,
+              "regions": 7756,
+              "peaks": 1761,
+              "births": 170,
+              "onsets": 0
+            }
+          }
+        },
+        "B": {
+          "variant": "inpatch_bend",
+          "description": "IN-PATCH REFERENCE (hidden): the synthetic 808 patch bending its own oscillator before its drive",
+          "lufs_before_matching": -16.8,
+          "gain_db": -3.2,
+          "file": "fixtures/bass808_down/ref_natural.wav"
+        },
+        "C": {
+          "variant": "wsola",
+          "description": "Time-domain comparator: WSOLA + windowed-sinc resampling (offline only)",
+          "lufs_before_matching": -16.85,
+          "gain_db": -3.15,
+          "command": "build/glide_render --in fixtures/bass808_down/source.wav --out work/listening_tmp/08_bass808_down__wsola.wav --curve fixtures/bass808_down/curve.csv --engine wsola",
+          "engine_stats": {
+            "engine": "wsola",
+            "seconds": 0.4461,
+            "realtimeFactor": 0.139
+          }
+        },
+        "D": {
+          "variant": "glide_online",
+          "description": "Glide, proposed engine, Online profile (= live playback)",
+          "lufs_before_matching": -17.03,
+          "gain_db": -2.97,
+          "command": "build/glide_render --in fixtures/bass808_down/source.wav --out work/listening_tmp/08_bass808_down__glide_online.wav --curve fixtures/bass808_down/curve.csv --engine spectral --quality online --kernel sv",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 0.2477,
+            "realtimeFactor": 0.077,
+            "stats": {
+              "latency": 3071,
+              "N": 2048,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 303,
+              "identityFrames": 50,
+              "regions": 6951,
+              "peaks": 1419,
+              "births": 191,
+              "onsets": 0
+            }
+          }
+        },
+        "E": {
+          "variant": "frame_const",
+          "description": "Frame-constant spectral reference (same analysis, per-frame translation)",
+          "lufs_before_matching": -16.96,
+          "gain_db": -3.04,
+          "command": "build/glide_render --in fixtures/bass808_down/source.wav --out work/listening_tmp/08_bass808_down__frame_const.wav --curve fixtures/bass808_down/curve.csv --engine spectral --quality max --kernel fc",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 0.8394,
+            "realtimeFactor": 0.262,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "fc",
+              "frames": 307,
+              "identityFrames": 50,
+              "regions": 7880,
+              "peaks": 1761,
+              "births": 170,
+              "onsets": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "folder": "09_timbre_violin_up3",
+      "title": "Violin +3: Timbre Sampled vs Natural",
+      "synthetic_source": true,
+      "dry": "fixtures/violin_up3/source.wav",
+      "curve": "fixtures/violin_up3/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -18.78,
+      "letters": {
+        "A": {
+          "variant": "glide_max_natural",
+          "description": "Glide Max, Timbre = Natural (experimental)",
+          "lufs_before_matching": -18.85,
+          "gain_db": -1.15,
+          "command": "build/glide_render --in fixtures/violin_up3/source.wav --out work/listening_tmp/09_timbre_violin_up3__glide_max_natural.wav --curve fixtures/violin_up3/curve.csv --engine spectral --quality max --timbre 1",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.0019,
+            "realtimeFactor": 0.5,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 160,
+              "regions": 26113,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        },
+        "B": {
+          "variant": "ideal_natural",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, fixed body",
+          "lufs_before_matching": -18.66,
+          "gain_db": -1.34,
+          "file": "fixtures/violin_up3/ref_natural.wav"
+        },
+        "C": {
+          "variant": "ideal_sampled",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, body moves with the notes",
+          "lufs_before_matching": -18.74,
+          "gain_db": -1.26,
+          "file": "fixtures/violin_up3/ref_sampled.wav"
+        },
+        "D": {
+          "variant": "glide_max_sampled",
+          "description": "Glide Max, Timbre = Sampled (default)",
+          "lufs_before_matching": -18.78,
+          "gain_db": -1.22,
+          "command": "build/glide_render --in fixtures/violin_up3/source.wav --out work/listening_tmp/09_timbre_violin_up3__glide_max_sampled.wav --curve fixtures/violin_up3/curve.csv --engine spectral --quality max --timbre 0",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 1.9688,
+            "realtimeFactor": 0.492,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 160,
+              "regions": 26113,
+              "peaks": 36031,
+              "births": 1596,
+              "onsets": 0
+            }
+          }
+        }
+      }
+    },
+    {
+      "folder": "10_timbre_flute_up",
+      "title": "Flute +2/+7: Timbre Sampled vs Natural",
+      "synthetic_source": true,
+      "dry": "fixtures/flute_up/source.wav",
+      "curve": "fixtures/flute_up/curve.csv",
+      "block_trim_db": 0.0,
+      "dry_lufs_before": -20.26,
+      "letters": {
+        "A": {
+          "variant": "glide_max_natural",
+          "description": "Glide Max, Timbre = Natural (experimental)",
+          "lufs_before_matching": -20.24,
+          "gain_db": 0.24,
+          "command": "build/glide_render --in fixtures/flute_up/source.wav --out work/listening_tmp/10_timbre_flute_up__glide_max_natural.wav --curve fixtures/flute_up/curve.csv --engine spectral --quality max --timbre 1",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.3885,
+            "realtimeFactor": 0.597,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 122,
+              "regions": 33364,
+              "peaks": 35978,
+              "births": 1696,
+              "onsets": 0
+            }
+          }
+        },
+        "B": {
+          "variant": "glide_max_sampled",
+          "description": "Glide Max, Timbre = Sampled (default)",
+          "lufs_before_matching": -20.14,
+          "gain_db": 0.14,
+          "command": "build/glide_render --in fixtures/flute_up/source.wav --out work/listening_tmp/10_timbre_flute_up__glide_max_sampled.wav --curve fixtures/flute_up/curve.csv --engine spectral --quality max --timbre 0",
+          "engine_stats": {
+            "engine": "spectral",
+            "seconds": 2.3023,
+            "realtimeFactor": 0.576,
+            "stats": {
+              "latency": 6143,
+              "N": 4096,
+              "H": 512,
+              "kernel": "sv",
+              "frames": 382,
+              "identityFrames": 122,
+              "regions": 33364,
+              "peaks": 35978,
+              "births": 1696,
+              "onsets": 0
+            }
+          }
+        },
+        "C": {
+          "variant": "ideal_natural",
+          "description": "SYNTHETIC IDEAL (hidden reference): fixture re-synthesised with the exact bend, fixed body",
+          "lufs_before_matching": -20.08,
+          "gain_db": 0.08,
+          "file": "fixtures/flute_up/ref_natural.wav"
+        }
+      }
+    }
+  ]
+}
