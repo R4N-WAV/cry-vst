@@ -1,33 +1,47 @@
-# Glide: VST3 pitch-bend insert (prototype 0.1.0)
+# Cry: VST3 pitch shifter (1.0.0)
 
-Glide goes after a violin, flute or 808 instrument. It moves the whole input by one continuous interval that you automate (DAW mode) or draw (DRAW mode), and preserves duration, vibrato, the patch's own pitch envelope and stereo. An automated value stays held across new notes until you change it, including the return to 0.
+Cry is a small piece of hardware in a VST3: **PITCH** (±12 semitones, continuous), **FORMANT** (FOLLOW: formants move with the pitch, the sampled timbre; HOLD: formants held, the natural timbre) and **IN/OUT**. It always runs the engine at its highest quality, so what you hear is what the export renders.
 
-**Prototype status.** The plug-in builds and passes the Steinberg validator on Windows and Linux. **The sound has not been accepted**: only the owner's listening can do that. All fixtures are synthetic. FL Studio 25 and Cubase 14 checks are **pending** (`docs/HOST_CHECKS.md`).
+The panel is rendered in Blender (Cycles) from `ui/src/scene.py`; the plug-in draws those renders.
 
-![editor](docs/screenshots/editor_draw.png)
+![Cry](docs/screenshots/cry_editor.png)
 
-## Get the Windows x64 plug-in
+**Status.** It builds and passes the Steinberg validator and the in-process host harness on Windows and Linux. The sound has not been accepted: only the owner's listening can do that. FL Studio and Cubase checks are **pending** (`docs/HOST_CHECKS.md`).
 
-1. **CI build (MSVC, validator-checked on Windows):**
-   - Open the repository's *Actions* tab, choose the latest `build` run on branch `claude/admiring-wright-hiuker`, and download the artifact **Glide-vst3-windows-x64**.
-   - It contains `build/VST3/Release/Glide.vst3` plus `engine_tests.log`, `validator.log` and `hosttest.log` from that Windows run.
-2. **Or build it yourself on Windows** (Visual Studio 2022 or newer, CMake ≥ 3.22, git):
+## Download (Windows 64-bit)
 
-   ```bash
-   git clone --recursive --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk.git C:/dev/vst3sdk
-   ```
+**[Cry-1.0.0-Windows-Setup.exe](https://github.com/R4N-WAV/cry-vst/releases/latest)**: it's on the latest release. The installer puts `Cry.vst3` into `C:\Program Files\Common Files\VST3`; then rescan plug-ins in your DAW. Uninstall it from *Apps & features*.
 
-   ```bash
-   cmake -S . -B build -A x64 -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_VST3_SDK=C:/dev/vst3sdk
-   ```
+CI builds the installer on every push (`.github/workflows/build.yml`, job *Windows x64*); the run's artifact **Cry-windows-x64** also holds the bare bundle and the test logs.
 
-   ```bash
-   cmake --build build --config Release --target Glide glide_tests glide_hosttest validator
-   ```
+## Controls
 
-   The SDK validator runs automatically after `Glide` links. The bundle is `build/VST3/Release/Glide.vst3`.
+- **PITCH**: drag up/down (Shift or Ctrl: fine), mouse wheel (1 st, fine 0.1 st), double-click: 0 st. Host automation is sample-accurate.
+- **FORMANT**: click the toggle. Lever left = HOLD, right = FOLLOW (default).
+- **IN/OUT**: click the button. LED lit = IN. OUT keeps the reported latency, so the track stays in time.
 
-**Install:** copy the whole `Glide.vst3` folder to `C:\Program Files\Common Files\VST3\`, then rescan plug-ins in the DAW. It appears as *Glide* (category Fx|Pitch Shift, vendor "Glide (prototype)").
+## Build it yourself
+
+```bash
+git clone --recursive --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk.git C:/dev/vst3sdk
+```
+
+```bash
+cmake -S . -B build -A x64 -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_VST3_SDK=C:/dev/vst3sdk
+```
+
+```bash
+cmake --build build --config Release --target Cry glide_tests glide_hosttest validator
+```
+
+The bundle is `build/VST3/Release/Cry.vst3`; `installer/cry.nsi` (NSIS 3) packs it. To re-render the panel: `ui/src/scene.py --assets` per theme, then `ui/src/pack_assets.py`.
+
+---
+
+# The engine (Glide)
+
+Cry is built on the Glide engine below. The rest of this file documents that engine. Its DAW/DRAW modes and quality switch are not exposed in Cry.
+
 
 ## Using it
 

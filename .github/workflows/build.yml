@@ -6,10 +6,14 @@ on:
 
 env:
   VST3_SDK_TAG: v3.8.1_build_84
+  CRY_VERSION: 1.0.0
+
+permissions:
+  contents: write   # the Windows job publishes the installer as a GitHub release
 
 jobs:
   windows-msvc:
-    name: Windows x64 (MSVC) - build, engine tests, SDK validator, host harness
+    name: Windows x64 (MSVC) - build, tests, validator, installer
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,8 +26,8 @@ jobs:
         shell: bash
         run: cmake -S . -B build -A x64 -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
 
-      - name: Build (the SDK validator runs as a post-build step of Glide)
-        run: cmake --build build --config Release --target glide_tests glide_render validator Glide glide_hosttest --parallel
+      - name: Build (the SDK validator runs as a post-build step of Cry)
+        run: cmake --build build --config Release --target glide_tests glide_render validator Cry glide_hosttest --parallel
 
       - name: Engine tests
         shell: bash
@@ -31,20 +35,45 @@ jobs:
 
       - name: SDK validator (explicit run, full log)
         shell: bash
-        run: ./build/bin/Release/validator.exe build/VST3/Release/Glide.vst3 | tee validator.log
+        run: ./build/bin/Release/validator.exe build/VST3/Release/Cry.vst3 | tee validator.log
 
       - name: Host harness on the built bundle (in-process, not a DAW)
         shell: bash
-        run: ./build/bin/Release/glide_hosttest.exe build/VST3/Release/Glide.vst3 | tee hosttest.log
+        run: ./build/bin/Release/glide_hosttest.exe build/VST3/Release/Cry.vst3 | tee hosttest.log
+
+      - name: Installer (NSIS)
+        shell: bash
+        run: |
+          MAKENSIS="$(command -v makensis || true)"
+          if [ -z "$MAKENSIS" ]; then
+            [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y --no-progress
+            MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+          fi
+          cd installer
+          "$MAKENSIS" -V2 -DVERSION=$CRY_VERSION -DBUNDLE="$(cygpath -w "$GITHUB_WORKSPACE/build/VST3/Release/Cry.vst3")" cry.nsi
+          ls -la Cry-$CRY_VERSION-Windows-Setup.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Glide-vst3-windows-x64
+          name: Cry-windows-x64
           path: |
-            build/VST3/Release/Glide.vst3
+            installer/Cry-${{ env.CRY_VERSION }}-Windows-Setup.exe
+            build/VST3/Release/Cry.vst3
             engine_tests.log
             validator.log
             hosttest.log
+
+      - name: Publish the installer as a GitHub release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/claude/admiring-wright-hiuker'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$CRY_VERSION"
+          gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
+          gh release create "$TAG" "installer/Cry-$CRY_VERSION-Windows-Setup.exe" --target "$GITHUB_SHA" \
+            --title "Cry $CRY_VERSION" \
+            --notes "Cry $CRY_VERSION for Windows (64-bit VST3). Run Cry-$CRY_VERSION-Windows-Setup.exe; it installs Cry.vst3 into C:\\Program Files\\Common Files\\VST3. Built by CI from $GITHUB_SHA (SDK validator and host harness passed in the same run)."
 
   linux:
     name: Linux x64 - build, engine tests, SDK validator, host harness, editor smoke test
@@ -65,13 +94,13 @@ jobs:
       - name: Configure and build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
-          cmake --build build --target glide_tests glide_render Glide glide_hosttest glide_uishot
+          cmake --build build --target glide_tests glide_render Cry glide_hosttest glide_uishot
 
       - name: Engine tests
         run: ./build/glide_tests
 
       - name: Host harness on the built bundle (in-process, not a DAW)
-        run: ./build/bin/Release/glide_hosttest build/VST3/Release/Glide.vst3
+        run: ./build/bin/Release/glide_hosttest build/VST3/Release/Cry.vst3
 
       - name: Editor smoke test (opens/closes the editor twice under Xvfb)
-        run: xvfb-run -a ./build/bin/Release/glide_uishot build/VST3/Release/Glide.vst3 1 draw
+        run: xvfb-run -a ./build/bin/Release/glide_uishot build/VST3/Release/Cry.vst3 1 out
