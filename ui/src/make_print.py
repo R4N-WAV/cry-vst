@@ -35,7 +35,7 @@ T = 0.27   # stroke
 def glyph_c():
     w = 1.36
     return w, [[(0.24, 1), (w, 1), (w - 0.13, 1 - T), (T + 0.1, 1 - T), (T, 1 - T - 0.1), (T, T),
-                (w - 0.06, T), (w + 0.08, 0), (-0.52, 0), (-0.03, 0.13), (0, 0.16), (0, 0.76)]]
+                (w - 0.06, T), (w + 0.08, 0), (-0.3, 0), (-0.02, 0.1), (0, 0.12), (0, 0.76)]]
 
 
 def glyph_r():
@@ -47,7 +47,7 @@ def glyph_r():
 def glyph_y():
     w = 1.34
     return w, [[(0, 1), (T, 1), (T, 0.57), (w - T, 0.57), (w - T, 1), (w, 1), (w, -0.15), (w - 0.22, -0.38),
-                (-0.24, -0.38), (0.02, -0.38 + T), (w - T - 0.07, -0.38 + T), (w - T, -0.2), (w - T, 0.3),
+                (-0.1, -0.38), (0.02, -0.38 + T), (w - T - 0.07, -0.38 + T), (w - T, -0.2), (w - T, 0.3),
                 (0.21, 0.3), (0, 0.51)]]
 
 
@@ -87,7 +87,7 @@ def draw_logo(height_px, wear=True, seed=7):
     img = img.resize((W, H), Image.LANCZOS)
     a = np.asarray(img).astype(np.float32) / 255.0
     if wear:
-        a = print_wear(a, seed=seed, scale=height_px / 40.0, amount=0.6)
+        a = print_wear(a, seed=seed, scale=height_px / 40.0, amount=0.35)
     origin = (int(round(-x_min * height_px)), int(round((y_max - 1) * height_px)))
     return Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8)), origin
 
@@ -171,24 +171,24 @@ def make_print():
         labelled = v % 6 == 0
         even = v % 2 == 0
         r0 = k["tick_r0"] * PX
-        r1 = (k["tick_r1"] - (0 if even else 4) + (5 if labelled and abs(v) == 6 else 0)) * PX
+        r1 = (k["tick_r1"] - (0 if even else 3) + (4 if labelled and abs(v) == 6 else 0)) * PX
         p0 = (cx + r0 * math.sin(ang), cy - r0 * math.cos(ang))
         p1 = (cx + r1 * math.sin(ang), cy - r1 * math.cos(ang))
-        d.line([p0, p1], fill=255, width=int((2.6 if even else 2.0) * PX))
+        d.line([p0, p1], fill=255, width=int((2.3 if even else 1.8) * PX))
         if labelled:
             lab = "0" if v == 0 else ("%+d" % v).replace("-", "−")
-            rl = k["label_r"] + (6 if abs(v) == 6 else 0)
-            text(d, (k["cx"] + rl * math.sin(ang), k["cy"] - rl * math.cos(ang)), lab, 15)
-    text(d, tuple(k["label_xy"]), k["label"], 17, anchor="lm")
-    text(d, (k["label_xy"][0], k["label_xy"][1] + 17), "SEMITONES", 9, anchor="lm")
+            rl = k["label_r"] + (5 if abs(v) == 6 else 0)
+            text(d, (k["cx"] + rl * math.sin(ang), k["cy"] - rl * math.cos(ang)), lab, 12.5)
+    text(d, tuple(k["label_xy"]), k["label"], 15)
+    text(d, tuple(k["sublabel_xy"]), k["sublabel"], 8.5)
     b = L["button_inout"]
-    text(d, tuple(b["label_xy"]), b["label"], 14)
+    text(d, tuple(b["label_xy"]), b["label"], 12.5)
     sw = L["switch"]
     text(d, tuple(sw["title_xy"]), sw["title"], 15)
-    text(d, tuple(sw["top_xy"]), sw["top"], 13, anchor="lm")
-    text(d, tuple(sw["bottom_xy"]), sw["bottom"], 13, anchor="lm")
+    text(d, tuple(sw["left_xy"]), sw["left"], 12.5)
+    text(d, tuple(sw["right_xy"]), sw["right"], 12.5)
     a = np.asarray(img).astype(np.float32) / 255.0
-    a = print_wear(a, seed=3, scale=PX, amount=0.32)
+    a = print_wear(a, seed=8, scale=PX, amount=0.18)
     lg = L["logo"]
     logo, org = draw_logo(lg["h"] * PX, wear=True, seed=11)
     layer = Image.new("L", img.size, 0)
@@ -200,35 +200,45 @@ def make_print():
 
 
 def make_wear(seed=5):
-    """Paint wear map (L): thin-paint blotches, fine hairline scratches, screwdriver scuffs at the screws,
-    and a little edge wear."""
+    """Two maps for the faceplate (L images):
+    panel_wear.png   hairline scratches, screwdriver scuffs round the screws, rare edge chips;
+    panel_stain.png  faint water-stain squiggles and smudges (dried drops, wiped dust)."""
     P = L["panel"]
-    S = 4
+    S = 6
     W, H = P["w"] * S, P["h"] * S
     rng = np.random.default_rng(seed)
-    m = np.clip((norm01(fbm((H, W), 90 * S, rng, 5)) - 0.6) * 2.0, 0, 1) ** 1.4 * 0.35
     sc = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(sc)
-    for _ in range(170):
+    for _ in range(110):
         x, y = rng.uniform(0, W), rng.uniform(0, H)
         ang = rng.uniform(0, math.pi)
-        ln = rng.uniform(3, 30) * S
-        d.line([(x, y), (x + ln * math.cos(ang), y + ln * math.sin(ang))], fill=int(rng.uniform(50, 170)), width=1)
+        ln = rng.uniform(2, 18) * S
+        d.line([(x, y), (x + ln * math.cos(ang), y + ln * math.sin(ang))], fill=int(rng.uniform(40, 150)), width=1)
     r = L["screw_r"]
     for (sx, sy) in L["screws"]:
-        for _ in range(10):
+        for _ in range(9):
             a0 = rng.uniform(0, 2 * math.pi)
-            r0 = rng.uniform(r + 1, r + 6) * S
+            r0 = rng.uniform(r + 1, r + 5) * S
             x, y = sx * S + r0 * math.cos(a0), sy * S + r0 * math.sin(a0)
             t = a0 + math.pi / 2 + rng.normal(0, 0.3)
-            ln = rng.uniform(2, 6) * S
-            d.line([(x, y), (x + ln * math.cos(t), y + ln * math.sin(t))], fill=190, width=2)
-    m += np.asarray(sc, np.float32) / 255.0 * 0.8
+            ln = rng.uniform(1.5, 5) * S
+            d.line([(x, y), (x + ln * math.cos(t), y + ln * math.sin(t))], fill=170, width=2)
+    m = np.asarray(sc, np.float32) / 255.0 * 0.8
     yy, xx = np.mgrid[0:H, 0:W]
     de = np.minimum(np.minimum(xx, W - 1 - xx), np.minimum(yy, H - 1 - yy)) / S
-    edge_n = norm01(fbm((H, W), 3 * S, rng, 2))
-    m += ((de < 1.3) & (edge_n > 0.78)).astype(np.float32) * 0.5
+    m += ((de < 1.0) & (norm01(fbm((H, W), 2 * S, rng, 2)) > 0.85)).astype(np.float32) * 0.5
     Image.fromarray(np.clip(m * 255, 0, 255).astype(np.uint8)).save(os.path.join(OUT, "panel_wear.png"))
+    # stains: iso-lines of a warped noise field give thin wandering rings like dried water marks,
+    # gated so only a few patches have them; plus a couple of soft smudges
+    n = fbm((H, W), 22 * S, rng, 4)
+    warp = fbm((H, W), 9 * S, rng, 3)
+    f = n * 3.0 + warp * 1.0
+    lines = np.clip(1.0 - np.abs((f % 1.0) - 0.5) * 40.0, 0, 1)
+    gate = np.clip((norm01(fbm((H, W), 70 * S, rng, 2)) - 0.62) * 4, 0, 1)
+    smudge = np.clip((norm01(fbm((H, W), 30 * S, rng, 3)) - 0.8) * 3, 0, 1) * 0.12
+    st = np.clip(lines * gate * 0.8 + smudge, 0, 1)
+    Image.fromarray((st * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.6 * S / 4)).save(
+        os.path.join(OUT, "panel_stain.png"))
 
 
 if __name__ == "__main__":

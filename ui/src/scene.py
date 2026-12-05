@@ -2,15 +2,19 @@
 Python 3.11; it includes OpenImageDenoise) or with Blender 4.2 itself:
 
     python3.11 ui/src/scene.py -- --out ui/out/mockup.png [--scale 2] [--samples 128]
-        [--pitch 0] [--formant follow|hold] [--inout in|out] [--color violet] [--cap black]
+        [--pitch 0] [--formant follow|hold] [--inout in|out] [--palette cobalt]
         [--border x0,y0,x1,y1] [--blend file.blend] [--exposure 0]
 
 Geometry is modelled in logical pixels (1 px = 1 mm in scene units), i.e. a 4x scale model of hardware
-where 1 px is about 0.25 mm; texture scales are set for the real size.
-Logical (x, y) with origin at the panel's top-left maps to X = x - W/2, Y = H/2 - y. The faceplate is z = 0.
-A long-lens perspective camera looks straight down at the centre, so tall parts show a little of their
-sides towards the edges, like the reference.
+where 1 px is about 0.25 mm. Logical (x, y) with origin at the panel's top-left maps to
+X = x - W/2, Y = H/2 - y; the faceplate is z = 0. The camera stays parallel to the faceplate (no keystone,
+so the layout maps exactly) but sits a little below centre with a lens shift, so raised parts show a
+sliver of their lower side, as in the reference.
+
+Colour: one palette per backplate. Every black, white, grey and metal on the unit is derived from the
+plate's hue (palette()), so the blacks are the same family of blue-black, the whites the same cool white.
 """
+import colorsys
 import json
 import math
 import os
@@ -25,14 +29,15 @@ OUTDIR = os.path.normpath(os.path.join(HERE, "..", "out"))
 L = json.load(open(os.path.join(HERE, "layout.json")))
 MM = 0.001
 PW, PH = L["panel"]["w"], L["panel"]["h"]
-CAM_Z = 1.25  # metres; the panel is 0.88 m wide in scene units
+U = PW * MM            # panel width in metres; lights and camera scale with it
+TILT_DEG = 10.0        # how far below centre the camera looks from
 
 
 def args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     o = {"out": os.path.join(OUTDIR, "mockup.png"), "scale": 2.0, "samples": 128, "pitch": 0.0,
-         "formant": "follow", "inout": "in", "color": "violet", "cap": "black", "border": "", "blend": "",
-         "exposure": 0.0}
+         "formant": "follow", "inout": "in", "palette": L["palette"], "border": "", "blend": "",
+         "exposure": -1.3}
     i = 0
     while i < len(a):
         k = a[i][2:]
@@ -45,11 +50,33 @@ def P(x, y, z=0.0):
     return Vector(((x - PW / 2) * MM, (PH / 2 - y) * MM, z * MM))
 
 
-def lin(rgb):
-    def f(c):
-        c = c / 255.0
-        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-    return [f(c) for c in rgb]
+def lin1(c):
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def palette(name):
+    """Linear RGBA colours for every part, all derived from the plate hue."""
+    h, s, l = L["plates"][name]
+    h /= 360.0
+
+    def c(light, sat, hue_shift=0.0):
+        r, g, b = colorsys.hls_to_rgb((h + hue_shift) % 1.0, light, sat)
+        return (lin1(r), lin1(g), lin1(b), 1.0)
+
+    return {
+        "plate": c(l, s),
+        "plate_worn": c(min(0.8, l + 0.2), s * 0.7),
+        "ink": c(0.89, 0.16),          # cool off-white silkscreen
+        "pointer": c(0.72, 0.07),      # light grey pointer paint
+        "cap": c(0.075, 0.13),         # blue-black, textured
+        "skirt": c(0.27, 0.16),        # slate
+        "screw": c(0.075, 0.09),       # black oxide
+        "cup": c(0.055, 0.10),         # button cup
+        "button": c(0.045, 0.08),      # button cap
+        "metal": c(0.84, 0.05),        # nickel/chrome tinted to the plate
+        "side": c(0.12, 0.25),
+        "dust": c(0.70, 0.05),
+    }
 
 
 # ---------------------------------------------------------------- node helpers
@@ -125,7 +152,8 @@ class NT:
         return c.outputs[0]
 
     def bump(self, h, strength, dist, normal=None):
-        bp = self.n("ShaderNodeBump", Strength=strength, Distance=dist)
+        bp = self.n("ShaderNodeBump", Distance=dist)
+        self._in(bp.inputs["Strength"], strength)
         self.l(h, bp.inputs["Height"])
         if normal is not None:
             self.l(normal, bp.inputs["Normal"])
@@ -161,94 +189,128 @@ def dust(nt, base_col, amount=1.0):
 
 
 # ---------------------------------------------------------------- materials
-def mat_panel(color_name):
+def dust(nt, base_col, dust_col, density=1.0):
+    """Sparse light dust specks. Returns a colour socket."""
+    v = nt.n("ShaderNodeTexVoronoi", Scale=900.0)
+    nt.l(nt.tc.outputs["Object"], v.inputs["Vector"])
+    bw = nt.n("ShaderNodeRGBToBW")
+    nt.l(v.outputs["Color"], bw.inputs[0])
+    speck = nt.maprange(bw.outputs[0], 0.988 - 0.008 * density, 1.0, 0.0, 0.5)
+    return nt.mix(speck, base_col, dust_col)
+
+
+def grainy(nt, col, scale, amount, lift=0.0):
+    """Fine grain (paint/powder texture): +-amount brightness at the given noise scale, plus `lift`:
+    an additive lighter grain so the texture also reads on near-black parts."""
+    g = nt.noise(scale, 2.0, 0.6)
+    out = nt.mix(1.0, col, nt.gray(nt.maprange(g, 0.3, 0.7, 1.0 - amount, 1.0 + amount)), "MULTIPLY")
+    if lift:
+        hi = nt.maprange(g, 0.52, 0.8, 0.0, 1.0)
+        out = nt.mix(hi, out, nt.mix(1.0, out, (lift, lift, lift, 1.0), "ADD"))
+    return out, g
+
+
+def mat_panel(pal):
     nt = NT("panel_paint")
-    base = lin(L["colors"][color_name])
-    # uneven paint thickness: gentle mottling
-    mott = nt.noise(14.0, 6.0, 0.55)
-    col = nt.mix(nt.maprange(mott, 0.3, 0.7, 0, 1), tuple(c * 0.82 for c in base) + (1.0,),
-                 tuple(min(1.0, c * 1.12) for c in base) + (1.0,))
-    # grime towards the edges (distance to the nearest edge, in panel heights)
+    col = pal["plate"]
+    # very low-amplitude tone variation (paint thickness), no clouds
+    col = nt.mix(1.0, col, nt.gray(nt.maprange(nt.noise(40.0, 2.0), 0.35, 0.65, 0.97, 1.03)), "MULTIPLY")
+    # fine powder-coat grain
+    col, grain = grainy(nt, col, 700.0, 0.16)
+    # faint water stains and smudges (slightly darker)
+    stain = nt.image("panel_stain.png")
+    col = nt.mix(1.0, col, nt.gray(nt.maprange(stain, 0, 1, 1.0, 0.72)), "MULTIPLY")
+    # grime towards the edges (distance to the nearest edge in panel heights)
     g = nt.sep("Generated")
     ex = nt.math("MULTIPLY", nt.math("MINIMUM", g.outputs[0], nt.math("SUBTRACT", 1.0, g.outputs[0])), PW / PH)
     ey = nt.math("MINIMUM", g.outputs[1], nt.math("SUBTRACT", 1.0, g.outputs[1]))
-    e = nt.math("MINIMUM", ex, ey)
-    grime = nt.maprange(e, 0.0, 0.09, 0.6, 1.0)
-    grime = nt.math("MULTIPLY", grime, nt.maprange(nt.noise(60.0, 3.0), 0.3, 0.7, 0.9, 1.0))
+    grime = nt.maprange(nt.math("MINIMUM", ex, ey), 0.0, 0.08, 0.62, 1.0)
     col = nt.mix(1.0, col, nt.gray(grime), "MULTIPLY")
-    # wear: thin paint shows lighter, scratches catch the light
+    # scratches show the lighter primer
     wear = nt.image("panel_wear.png")
-    col = nt.mix(nt.maprange(wear, 0, 1, 0, 0.75), col, tuple(min(1.0, c * 1.7 + 0.03) for c in base) + (1.0,))
-    # silkscreen ink
+    col = nt.mix(nt.maprange(wear, 0, 1, 0, 0.8), col, pal["plate_worn"])
+    col = dust(nt, col, pal["dust"], 1.0)
     ink = nt.image("print_mask.png")
-    col = nt.mix(ink, col, (0.80, 0.80, 0.78, 1.0))
-    nt.set(**{"Base Color": col})
-    rough = nt.maprange(nt.noise(25.0), 0.3, 0.7, 0.32, 0.48)
-    rough = nt.mixf(wear, rough, 0.2)
-    rough = nt.mixf(ink, rough, 0.55)
-    coat_r = nt.maprange(nt.noise(8.0, 4.0), 0.35, 0.65, 0.06, 0.22)
-    nt.set(Roughness=rough, **{"Coat Weight": 0.6, "Coat Roughness": coat_r})
-    # orange peel, raised ink, scratch grooves
-    n1 = nt.bump(nt.noise(700.0, 3.0), 0.08, 0.0002)
-    n2 = nt.bump(nt.image("print_bump.png"), 0.5, 0.00006, n1)
+    col = nt.mix(ink, col, pal["ink"])
+    rough = nt.maprange(grain, 0.3, 0.7, 0.36, 0.46)
+    rough = nt.mixf(stain, rough, 0.55)
+    rough = nt.mixf(wear, rough, 0.25)
+    rough = nt.mixf(ink, rough, 0.5)
+    nt.set(**{"Base Color": col, "Roughness": rough, "Coat Weight": 0.35, "Coat Roughness": 0.14})
+    n1 = nt.bump(nt.noise(900.0, 3.0), 0.05, 0.0002)
+    n2 = nt.bump(nt.image("print_bump.png"), 0.45, 0.00005, n1)
     n3 = nt.bump(nt.math("MULTIPLY", wear, -1.0), 0.25, 0.00004, n2)
     nt.set(Normal=n3, **{"Coat Normal": n1})
     return nt.m
 
 
-def mat_black_gloss(name, rough=0.22, coat=0.8, dust_amt=1.0):
+def mat_oxide(name, col, pal, rough=0.4):
+    """Black-oxide / anodised metal: satin, not glossy."""
     nt = NT(name)
-    col = dust(nt, (0.010, 0.010, 0.011, 1.0), dust_amt)
-    nt.set(**{"Base Color": col, "Roughness": rough, "Coat Weight": coat, "Coat Roughness": 0.1})
-    nt.set(Normal=nt.bump(nt.noise(300.0, 4.0), 0.05, 0.0001))
+    c = dust(nt, col, pal["dust"], 0.6)
+    r = nt.maprange(nt.noise(260.0, 3.0), 0.3, 0.7, rough - 0.06, rough + 0.06)
+    nt.set(**{"Base Color": c, "Metallic": 0.75, "Roughness": r})
+    nt.set(Normal=nt.bump(nt.noise(500.0, 3.0), 0.06, 0.0001))
     return nt.m
 
 
-CAPS = {"black": (22, 22, 23), "cream": (226, 222, 206), "red": (196, 40, 36), "orange": (232, 108, 28)}
+def mat_plastic(name, col, pal, rough=0.3, coat=0.3):
+    nt = NT(name)
+    c = dust(nt, col, pal["dust"], 0.8)
+    nt.set(**{"Base Color": c, "Roughness": rough, "Coat Weight": coat, "Coat Roughness": 0.18})
+    nt.set(Normal=nt.bump(nt.noise(400.0, 3.0), 0.04, 0.0001))
+    return nt.m
 
 
-def pointer_mask(nt, r_from, width, z_min=None):
-    """1 on the pointer stripe (knob-local +Y), with chipped paint."""
+def stripe(nt, width, r_from, r_to=1e9, z_min=None, z_max=None):
+    """1 on the pointer stripe along knob-local +Y, paint slightly chipped."""
     s = nt.sep("Object")
     m = nt.math("LESS_THAN", nt.math("ABSOLUTE", s.outputs[0]), width / 2 * MM)
     m = nt.math("MULTIPLY", m, nt.math("GREATER_THAN", s.outputs[1], r_from * MM))
+    m = nt.math("MULTIPLY", m, nt.math("LESS_THAN", s.outputs[1], r_to * MM))
     if z_min is not None:
         m = nt.math("MULTIPLY", m, nt.math("GREATER_THAN", s.outputs[2], z_min * MM))
-    return nt.math("MULTIPLY", m, nt.math("LESS_THAN", nt.noise(450.0, 2.0), 0.66))
+    if z_max is not None:
+        m = nt.math("MULTIPLY", m, nt.math("LESS_THAN", s.outputs[2], z_max * MM))
+    return nt.math("MULTIPLY", m, nt.math("LESS_THAN", nt.noise(600.0, 2.0), 0.68))
 
 
-def mat_cap(cap):
+def mat_cap(pal, rc):
+    """Sand-textured cap: strong fine grain, darker and grittier at the rim; light pointer bar."""
     nt = NT("knob_cap")
-    base = lin(CAPS[cap])
-    light = sum(CAPS[cap]) / 3 > 150
-    # sand-textured paint: fine grain in colour and normal
-    grain = nt.noise(2200.0, 2.0, 0.6)
-    col = nt.mix(nt.maprange(grain, 0.3, 0.7, 0, 1), tuple(c * 0.75 for c in base) + (1.0,),
-                 tuple(min(1.0, c * 1.25 + 0.006) for c in base) + (1.0,))
-    if not light:
-        col = dust(nt, col, 1.0)
-    pm = pointer_mask(nt, 5.0, 5.2)
-    col = nt.mix(pm, col, (0.02, 0.02, 0.02, 1.0) if light else (0.62, 0.62, 0.6, 1.0))
-    nt.set(**{"Base Color": col, "Roughness": nt.mixf(pm, 0.78, 0.45), "Sheen Weight": 0.25,
-              "Sheen Roughness": 0.4})
-    nt.set(Normal=nt.bump(grain, 0.45, 0.00008))
+    s = nt.sep("Object")
+    r = nt.n("ShaderNodeVectorMath")
+    r.operation = "LENGTH"
+    xy = nt.n("ShaderNodeCombineXYZ")
+    nt.l(s.outputs[0], xy.inputs[0])
+    nt.l(s.outputs[1], xy.inputs[1])
+    nt.l(xy.outputs[0], r.inputs[0])
+    rim = nt.maprange(r.outputs["Value"], (rc - 2.4) * MM, (rc - 0.6) * MM, 0.0, 1.0)
+    col, grain = grainy(nt, pal["cap"], 900.0, 0.4, 0.035)
+    col = nt.mix(rim, col, tuple(v * 0.6 for v in pal["cap"][:3]) + (1.0,))
+    col = dust(nt, col, pal["dust"], 1.5)
+    pm = stripe(nt, 5.6, 3.5, rc - 0.4)
+    col = nt.mix(pm, col, pal["pointer"])
+    nt.set(**{"Base Color": col, "Roughness": nt.mixf(pm, 0.82, 0.5), "Sheen Weight": 0.3, "Sheen Roughness": 0.5})
+    nt.set(Normal=nt.bump(grain, nt.maprange(rim, 0, 1, 0.8, 1.0), 0.00025))
     return nt.m
 
 
-def mat_skirt():
+def mat_skirt(pal, rc):
     nt = NT("knob_skirt")
-    col = dust(nt, (0.030, 0.034, 0.040, 1.0), 1.0)
-    pm = pointer_mask(nt, 25.0, 5.6, z_min=11.0)
-    col = nt.mix(pm, col, (0.62, 0.62, 0.6, 1.0))
-    nt.set(**{"Base Color": col, "Roughness": nt.mixf(pm, 0.3, 0.45), "Coat Weight": 0.5, "Coat Roughness": 0.15})
-    nt.set(Normal=nt.bump(nt.noise(350.0, 3.0), 0.04, 0.0001))
+    col = dust(nt, pal["skirt"], pal["dust"], 1.2)
+    # brighter marker on the ledge, continuing the pointer
+    pm = stripe(nt, 5.8, rc - 1.0, 1e9, z_min=9.0)
+    col = nt.mix(pm, col, tuple(min(1.0, v * 1.25) for v in pal["pointer"][:3]) + (1.0,))
+    nt.set(**{"Base Color": col, "Roughness": nt.mixf(pm, 0.34, 0.45), "Coat Weight": 0.6, "Coat Roughness": 0.16})
+    nt.set(Normal=nt.bump(nt.noise(380.0, 3.0), 0.05, 0.0001))
     return nt.m
 
 
-def mat_chrome():
-    nt = NT("chrome")
-    nt.set(**{"Base Color": (0.9, 0.9, 0.92, 1.0), "Metallic": 1.0,
-              "Roughness": nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.08, 0.16)})
+def mat_metal(pal):
+    nt = NT("metal")
+    nt.set(**{"Base Color": pal["metal"], "Metallic": 1.0,
+              "Roughness": nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.12, 0.22)})
     return nt.m
 
 
@@ -355,22 +417,20 @@ def quarter(r_corner, cx, cz, n=8, a0=0.0, a1=90.0):
 
 
 # ---------------------------------------------------------------- parts
-def build_panel(color_name):
-    ob = prism("panel", rounded_rect(PW, PH, L["panel"]["corner"]), -8, 0, mat_panel(color_name))
-    # countersink dimples for the screws
+def build_panel(pal):
+    ob = prism("panel", rounded_rect(PW, PH, L["panel"]["corner"]), -8, 0, mat_panel(pal))
     r = L["screw_r"]
     for (x, y) in L["screws"]:
-        c = lathe("sink", [(0, -3), (r + 0.8, -3), (r + 0.8, -1.0), (r + 2.6, 0.4), (0, 0.4)], None, 96, P(x, y))
+        c = lathe("sink", [(0, -3), (r + 0.8, -3), (r + 0.8, -1.0), (r + 2.4, 0.4), (0, 0.4)], None, 96, P(x, y))
         boolean(ob, c)
     md = ob.modifiers.new("bevel", "BEVEL")
-    md.width = 1.4 * MM
+    md.width = 1.2 * MM
     md.segments = 4
     md.limit_method = "ANGLE"
     md.angle_limit = math.radians(40)
     md.harden_normals = True
-    # the sides (seen at the frame edges through the perspective camera) are bare, dark, worn metal
     side = NT("panel_side")
-    side.set(**{"Base Color": (0.03, 0.025, 0.035, 1.0), "Metallic": 0.6, "Roughness": 0.45})
+    side.set(**{"Base Color": pal["side"], "Metallic": 0.5, "Roughness": 0.45})
     ob.data.materials.append(side.m)
     for p in ob.data.polygons:
         p.use_smooth = False
@@ -379,15 +439,15 @@ def build_panel(color_name):
     return ob
 
 
-def build_screw(x, y, rot):
-    m = bpy.data.materials.get("screw") or mat_black_gloss("screw", 0.25, 0.9, 0.6)
+def build_screw(x, y, rot, pal):
+    m = bpy.data.materials.get("screw") or mat_oxide("screw", pal["screw"], pal, 0.42)
     R = L["screw_r"]
     prof = [(0, -2.2), (R, -2.2)] + [(R * math.cos(a), -0.9 + 4.0 * math.sin(a))
                                     for a in [i / 16 * math.pi / 2 for i in range(16)]] + [(0, 3.1)]
     ob = lathe("screw", prof, m, 96, P(x, y))
     for i, ang in enumerate((0.0, math.pi / 2)):
         c = prism("slot%d" % i, [(-9.5, -1.4), (-7.0, -2.2), (7.0, -2.2), (9.5, -1.4), (9.5, 1.4), (7.0, 2.2),
-                                 (-7.0, 2.2), (-9.5, 1.4)], 0.6, 10, None)
+                                 (-7.0, 2.2), (-9.5, 1.4)], 0.2, 10, None)
         c.location = P(x, y)
         c.rotation_euler.z = ang + rot
         boolean(ob, c)
@@ -400,113 +460,112 @@ def build_screw(x, y, rot):
     return ob
 
 
-def build_knob(pitch_st, cap):
+def faceted_r(theta, r, n=9, soft=0.5):
+    """Radius of an n-sided polygon (circumradius r) with softened corners, at angle theta."""
+    seg = 2 * math.pi / n
+    t = (theta % seg) - seg / 2
+    poly = r * math.cos(seg / 2) / math.cos(t)
+    return poly * (1 - soft) + r * math.cos(seg / 2) * 1.04 * soft
+
+
+def build_knob(pitch_st, pal):
     k = L["pitch"]
     root = bpy.data.objects.new("knob", None)
     bpy.context.collection.objects.link(root)
     root.location = P(k["cx"], k["cy"])
-    Rb, Rt, Rc = k["skirt_r"], k["skirt_r"] - 4.5, k["cap_r"]
-    # skirt: tapered, 12 broad shallow scallops, top edge rounded into a lip under the cap
-    per = 16
-    segs = 12 * per
-    zs = [0.0, 0.8, 9.0, 11.6, 12.9, 13.4]
+    Rb, Rc = k["skirt_r"], k["cap_r"]
+    Rt = Rb - 2.2
+    # skirt: 9-sided frustum with softened corners, rounded top edge into a flat ledge around the cap
+    segs = 9 * 24
+    rows = [(0.0, Rb - 0.8, 0.0), (0.7, Rb, 0.0), (8.4, Rt, 0.0), (9.5, Rt - 0.8, 0.3), (10.2, Rt - 2.0, 0.8),
+            (10.45, Rc + 0.6, 1.0)]
     bm = bmesh.new()
     rings = []
-    for zi, z in enumerate(zs):
+    for z, rr, roundness in rows:
         ring = []
-        for s in range(segs):
-            a = 2 * math.pi * s / segs
-            sc = 1.7 * math.sin(math.pi * (s % per) / per) ** 0.8
-            if zi == 0:
-                r = Rb - 0.9 - sc * 0.6
-            elif zi == 4:
-                r = Rt - 1.3 - sc * 0.3
-            elif zi == 5:
-                r = Rc + 1.4
-            else:
-                r = Rb + (Rt - Rb) * min(1.0, z / 12.0) - sc
-            ring.append(bm.verts.new((r * MM * math.cos(a), r * MM * math.sin(a), z * MM)))
+        for sgi in range(segs):
+            th = 2 * math.pi * sgi / segs
+            fr = faceted_r(th, rr) * (1 - roundness) + rr * roundness
+            ring.append(bm.verts.new((fr * MM * math.cos(th), fr * MM * math.sin(th), z * MM)))
         rings.append(ring)
-    for zi in range(len(zs) - 1):
-        for s in range(segs):
-            bm.faces.new((rings[zi][s], rings[zi][(s + 1) % segs], rings[zi + 1][(s + 1) % segs], rings[zi + 1][s]))
+    for zi in range(len(rows) - 1):
+        for sgi in range(segs):
+            bm.faces.new((rings[zi][sgi], rings[zi][(sgi + 1) % segs], rings[zi + 1][(sgi + 1) % segs],
+                          rings[zi + 1][sgi]))
     bm.faces.new(list(reversed(rings[0])))
     bm.faces.new(rings[-1])
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    skirt = mesh_obj("knob_skirt", bm, mat_skirt())
+    skirt = mesh_obj("knob_skirt", bm, mat_skirt(pal, Rc))
     sub = skirt.modifiers.new("sub", "SUBSURF")
     sub.levels = 1
     sub.render_levels = 2
-    # cap: cylinder with a soft rounded top edge and a very slight dome
-    prof = [(0, 13.0), (Rc, 13.0), (Rc, 21.0)] + quarter(2.6, Rc - 2.6, 21.0, 8)[1:] + [(Rc * 0.5, 23.75), (0, 23.85)]
-    capo = lathe("knob_cap", prof, mat_cap(cap), 160)
+    # cap: flat top, small rounded edge
+    prof = [(0, 10.4), (Rc, 10.4), (Rc, 18.6)] + quarter(1.3, Rc - 1.3, 18.6, 6)[1:] + [(0, 19.9)]
+    capo = lathe("knob_cap", prof, mat_cap(pal, Rc), 160)
     for o in (skirt, capo):
         o.parent = root
     # the cap sits a hair off-centre and a fraction of a degree off the skirt: real parts are not perfect
-    capo.location = (0.12 * MM, -0.08 * MM, 0)
-    capo.rotation_euler.z = math.radians(0.8)
+    capo.location = (0.1 * MM, -0.07 * MM, 0)
+    capo.rotation_euler.z = math.radians(0.7)
+    skirt.rotation_euler.z = math.radians(-1.0)
     root.rotation_euler.z = -math.radians(pitch_st / k["range_st"] * k["sweep_deg"] / 2)
     return root
 
 
-def build_inout(on):
+def build_inout(on, pal):
     b = L["button_inout"]
     r = b["r"]
     loc = P(b["cx"], b["cy"])
-    cup_m = mat_black_gloss("cup", 0.3, 0.7, 0.8)
-    # cup: raised collar around a deep well
-    lathe("btn_cup", [(r + 0.9, 1.0), (r + 0.9, 7.2), (r + 2.4, 8.6), (r + 5.4, 8.1), (r + 7.0, 3.0),
-                      (r + 7.4, 0.0), (r + 7.4, -0.5)], cup_m, 128, loc)
-    lathe("btn_well", [(0, 1.0), (r + 1.0, 1.0)], cup_m, 64, loc)
-    cap_m = mat_black_gloss("btn_cap", 0.18, 1.0, 0.5)
-    top = 3.6 if on else 14.0   # IN: pushed down inside the cup; OUT: proud of it
-    prof = [(0, 1.2), (r, 1.2), (r, top - 2.2)] + quarter(2.2, r - 2.2, top - 2.2, 6)[1:] + \
-        [(r * 0.5, top + 0.35), (0, top + 0.4)]
+    cup_m = mat_plastic("cup", pal["cup"], pal, 0.32, 0.4)
+    lathe("btn_cup", [(r + 0.7, 0.8), (r + 0.7, 5.4), (r + 1.8, 6.5), (r + 3.6, 6.1), (r + 4.6, 2.4),
+                      (r + 4.9, 0.0), (r + 4.9, -0.5)], cup_m, 128, loc)
+    lathe("btn_well", [(0, 0.8), (r + 0.8, 0.8)], cup_m, 64, loc)
+    cap_m = mat_plastic("btn_cap", pal["button"], pal, 0.2, 0.8)
+    top = 2.9 if on else 10.0   # IN: pushed down inside the cup; OUT: proud of it
+    prof = [(0, 1.0), (r, 1.0), (r, top - 1.8)] + quarter(1.8, r - 1.8, top - 1.8, 6)[1:] + \
+        [(r * 0.5, top + 0.25), (0, top + 0.3)]
     lathe("btn_cap", prof, cap_m, 128, loc)
     led = L["led_inout"]
-    lloc = P(led["cx"], led["cy"])
-    lathe("led_bezel", [(led["r"] - 0.2, 0.5), (led["r"] + 1.6, 1.6), (led["r"] + 2.6, 0.8), (led["r"] + 2.8, -0.3)],
-          mat_black_gloss("led_bezel", 0.3, 0.6), 64, lloc)
-    prof = [(0, 0.0), (led["r"], 0.0)] + [(led["r"] * math.cos(a), 3.4 * math.sin(a))
-                                          for a in [i / 8 * math.pi / 2 for i in range(1, 8)]] + [(0, 3.4)]
+    lathe("led_bezel", [(led["r"] - 0.2, 0.5), (led["r"] + 1.4, 1.4), (led["r"] + 2.3, 0.7), (led["r"] + 2.5, -0.3)],
+          mat_plastic("led_bezel", pal["cup"], pal, 0.35, 0.3), 64, P(led["cx"], led["cy"]))
+    prof = [(0, 0.0), (led["r"], 0.0)] + [(led["r"] * math.cos(a), 2.8 * math.sin(a))
+                                          for a in [i / 8 * math.pi / 2 for i in range(1, 8)]] + [(0, 2.8)]
     lathe("led", prof, mat_led(on), 64, P(led["cx"], led["cy"], 0.3))
     if on:
         pl = bpy.data.lights.new("led_glow", "POINT")
-        pl.energy = 0.15
+        pl.energy = 0.08
         pl.color = (0.25, 1.0, 0.3)
-        pl.shadow_soft_size = 0.003
+        pl.shadow_soft_size = 0.002
         lp = bpy.data.objects.new("led_glow", pl)
         bpy.context.collection.objects.link(lp)
-        lp.location = P(led["cx"], led["cy"], 7)
+        lp.location = P(led["cx"], led["cy"], 6)
 
 
-def build_switch(hold):
+def build_switch(hold, pal):
     s = L["switch"]
-    ch = mat_chrome()
+    ch = mat_metal(pal)
     loc = P(s["cx"], s["cy"])
-    # flat washer, hex nut, threaded bushing
-    lathe("sw_washer", [(4.8, 0.0), (13.5, 0.0), (13.8, 0.5), (13.5, 1.0), (4.8, 1.0)], ch, 96, loc)
-    nut = prism("sw_nut", [(10.5 * math.cos(math.pi / 6 + i * math.pi / 3), 10.5 * math.sin(math.pi / 6 + i * math.pi / 3))
-                           for i in range(6)], 1.0, 4.6, ch)
+    lathe("sw_washer", [(4.2, 0.0), (11.0, 0.0), (11.3, 0.5), (11.0, 0.9), (4.2, 0.9)], ch, 96, loc)
+    nut = prism("sw_nut", [(8.6 * math.cos(math.pi / 6 + i * math.pi / 3), 8.6 * math.sin(math.pi / 6 + i * math.pi / 3))
+                           for i in range(6)], 0.9, 4.1, ch)
     nut.location = loc
     nut.rotation_euler.z = math.radians(7)
-    add_bevel(nut, 0.7, 2, 30)
-    thr = [(4.6, 4.5)]
-    for i in range(12):
-        thr += [(5.0, 4.5 + i * 0.6 + 0.3), (5.5, 4.5 + i * 0.6 + 0.6)]
-    thr += [(5.0, 12.0), (4.2, 12.6), (3.0, 12.6), (3.0, 9.0)]
+    add_bevel(nut, 0.6, 2, 30)
+    thr = [(4.0, 4.0)]
+    for i in range(10):
+        thr += [(4.3, 4.0 + i * 0.6 + 0.3), (4.75, 4.0 + i * 0.6 + 0.6)]
+    thr += [(4.3, 10.4), (3.6, 11.0), (2.6, 11.0), (2.6, 8.0)]
     lathe("sw_bush", thr, ch, 64, loc)
-    # bat lever: pivot inside the bushing; tapered body ending in a rounded tip of the same radius
     piv = bpy.data.objects.new("sw_pivot", None)
     bpy.context.collection.objects.link(piv)
-    piv.location = P(s["cx"], s["cy"], 10.0)
-    L0, r0, r1 = 30.0, 3.1, 2.2
+    piv.location = P(s["cx"], s["cy"], 9.0)
+    L0, r0, r1 = 24.0, 2.7, 1.95
     prof = [(0, 0.0), (r0, 0.0)] + [(r0 + (r1 - r0) * (i / 10) ** 0.8, L0 * i / 10) for i in range(1, 11)] + \
         quarter(r1, 0.0, L0, 8)[1:-1] + [(0, L0 + r1)]
     bat = lathe("sw_bat", prof, ch, 64)
     bat.parent = piv
-    # HOLD = lever towards the top of the panel, FOLLOW = towards the bottom
-    piv.rotation_euler.x = math.radians(-38 if hold else 38)
+    # HOLD = lever to the left, FOLLOW = lever to the right
+    piv.rotation_euler.y = math.radians(-36 if hold else 36)
 
 
 def build_lights_camera(scale):
@@ -515,12 +574,15 @@ def build_lights_camera(scale):
     cam_d.type = "PERSP"
     cam_d.sensor_fit = "HORIZONTAL"
     cam_d.sensor_width = 36.0
-    cam_d.lens = 36.0 * CAM_Z / (PW * MM)
-    cam_d.clip_start = 0.1
+    cam_z = 1.42 * U
+    cam_d.lens = 36.0 * cam_z / U
+    dy = cam_z * math.tan(math.radians(TILT_DEG))
+    cam_d.shift_y = dy / U
+    cam_d.clip_start = 0.05
     cam_d.clip_end = 10
     cam = bpy.data.objects.new("cam", cam_d)
     sc.collection.objects.link(cam)
-    cam.location = (0, 0, CAM_Z)
+    cam.location = (0, -dy, cam_z)
     sc.camera = cam
     sc.render.resolution_x = int(PW * scale)
     sc.render.resolution_y = int(PH * scale)
@@ -537,12 +599,13 @@ def build_lights_camera(scale):
         o.location = loc
         o.rotation_euler = (Vector(aim) - Vector(loc)).to_track_quat("-Z", "Y").to_euler()
 
+    k = (U / 0.88) ** 2
     # key: soft box up and to the left; shadows fall to the lower right as in the reference
-    area("key", 0.7, 0.5, 26.0, (-0.55, 0.5, 0.75), (0.05, -0.02, 0))
-    # broad, dim fill from the camera side so shadow sides stay readable
-    area("fill", 1.6, 1.0, 9.0, (0.2, -0.3, 1.4), (0, 0, 0), (0.95, 0.97, 1.0))
-    # thin overhead strip: a soft reflected highlight band on glossy paint and black parts
-    area("strip", 1.8, 0.06, 6.0, (0.0, 0.32, 0.9), (0.0, 0.05, 0))
+    area("key", 0.8 * U, 0.57 * U, 26.0 * k, (-0.62 * U, 0.57 * U, 0.85 * U), (0.06 * U, -0.02 * U, 0))
+    # broad, dim fill from the camera side
+    area("fill", 1.8 * U, 1.1 * U, 9.0 * k, (0.23 * U, -0.34 * U, 1.6 * U), (0, 0, 0), (0.95, 0.97, 1.0))
+    # thin overhead strip: soft reflected highlight band on the glossy parts
+    area("strip", 2.0 * U, 0.07 * U, 3.5 * k, (0.0, 0.36 * U, 1.0 * U), (0.0, 0.06 * U, 0))
     w = bpy.data.worlds.new("w")
     w.use_nodes = True
     bg = w.node_tree.nodes["Background"]
@@ -571,12 +634,13 @@ def setup_render(samples, out, exposure):
 def main():
     o = args()
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    build_panel(o["color"])
+    pal = palette(o["palette"])
+    build_panel(pal)
     for i, (x, y) in enumerate(L["screws"]):
-        build_screw(x, y, [0.35, 1.1, 0.7, 0.15, 1.35][i % 5])
-    build_knob(o["pitch"], o["cap"])
-    build_inout(o["inout"] == "in")
-    build_switch(o["formant"] == "hold")
+        build_screw(x, y, [0.35, 1.1, 0.7, 0.15, 1.35][i % 5], pal)
+    build_knob(o["pitch"], pal)
+    build_inout(o["inout"] == "in", pal)
+    build_switch(o["formant"] == "hold", pal)
     build_lights_camera(o["scale"])
     setup_render(o["samples"], o["out"], o["exposure"])
     if o["border"]:

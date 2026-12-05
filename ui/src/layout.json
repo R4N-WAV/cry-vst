@@ -1,119 +1,114 @@
 {
- "_doc": "Cry panel layout in logical pixels (origin top-left). Shared by the print generator, the Blender scene and the plug-in editor. Proportions follow a small piece of hardware: about 1 logical px = 0.25 mm.",
+ "_doc": "Cry panel layout in logical pixels (origin top-left). Shared by the print generator, the Blender scene and the plug-in editor. Compact unit; about 1 logical px = 0.25 mm of hardware.",
  "panel": {
-  "w": 880,
-  "h": 230,
-  "corner": 5,
-  "color_srgb": [
-   100,
-   33,
-   195
-  ]
+  "w": 580,
+  "h": 200,
+  "corner": 4
  },
- "colors": {
-  "blue-violet": [
-   60,
-   33,
-   195
+ "palette": "cobalt",
+ "plates": {
+  "_doc": "Backplate colours as [hue deg, saturation, lightness] (HLS). Every other colour on the unit is derived from the plate hue in scene.py (palette()).",
+  "cerulean": [
+   200,
+   0.66,
+   0.45
   ],
-  "violet": [
-   100,
-   33,
-   195
+  "steel": [
+   208,
+   0.42,
+   0.42
   ],
-  "purple": [
-   141,
-   33,
-   195
+  "cobalt": [
+   218,
+   0.68,
+   0.43
   ],
-  "plum": [
-   181,
-   33,
-   195
+  "ultramarine": [
+   228,
+   0.7,
+   0.45
   ],
-  "maag-blue-reference": [
-   33,
-   138,
-   195
+  "royal": [
+   238,
+   0.6,
+   0.42
+  ],
+  "periwinkle": [
+   250,
+   0.52,
+   0.47
   ]
  },
  "logo": {
   "x": 46,
-  "y": 30,
-  "h": 36
+  "y": 24,
+  "h": 27
  },
  "screws": [
   [
-   28,
-   115
+   22,
+   100
   ],
   [
-   852,
-   115
-  ],
-  [
-   250,
-   182
-  ],
-  [
-   566,
-   182
-  ],
-  [
-   806,
-   44
+   558,
+   100
   ]
  ],
  "screw_r": 15,
  "pitch": {
-  "cx": 400,
-  "cy": 110,
-  "skirt_r": 40,
-  "cap_r": 30,
-  "tick_r0": 45,
-  "tick_r1": 56,
-  "label_r": 69,
+  "cx": 266,
+  "cy": 88,
+  "skirt_r": 36,
+  "cap_r": 26,
+  "tick_r0": 42,
+  "tick_r1": 52,
+  "label_r": 63,
   "sweep_deg": 300,
   "range_st": 12,
   "tick_step_st": 1,
   "label": "PITCH",
   "label_xy": [
-   478,
-   40
+   266,
+   172
+  ],
+  "sublabel": "SEMITONES",
+  "sublabel_xy": [
+   266,
+   187
   ]
  },
  "led_inout": {
-  "cx": 62,
-  "cy": 166,
-  "r": 5
+  "cx": 56,
+  "cy": 140,
+  "r": 4
  },
  "button_inout": {
-  "cx": 120,
-  "cy": 166,
-  "r": 17,
+  "cx": 98,
+  "cy": 140,
+  "r": 11,
   "label": "IN/OUT",
   "label_xy": [
-   66,
-   204
+   77,
+   177
   ]
  },
  "switch": {
-  "cx": 680,
-  "cy": 112,
+  "cx": 438,
+  "cy": 100,
   "title": "FORMANT",
   "title_xy": [
-   680,
-   34
+   438,
+   172
   ],
-  "top": "HOLD",
-  "bottom": "FOLLOW",
-  "top_xy": [
-   704,
-   82
+  "left": "HOLD",
+  "right": "FOLLOW",
+  "left_xy": [
+   384,
+   100
   ],
-  "bottom_xy": [
-   704,
-   146
+  "right_xy": [
+   497,
+   100
   ]
  }
 }
