@@ -1,0 +1,71 @@
+{
+ "_doc": "Cry panel layout in logical pixels (origin top-left). Shared by the print generator, the Blender scene and the plug-in editor.",
+ "panel": {
+  "w": 900,
+  "h": 340,
+  "corner": 14,
+  "color_srgb": [
+   122,
+   49,
+   196
+  ]
+ },
+ "logo": {
+  "x": 38,
+  "y": 34,
+  "h": 54
+ },
+ "subtitle": {
+  "x": 40,
+  "y": 110,
+  "text": "INSTRUMENT PITCH BEND"
+ },
+ "screws": [
+  [
+   30,
+   170
+  ],
+  [
+   870,
+   170
+  ],
+  [
+   330,
+   268
+  ],
+  [
+   612,
+   74
+  ]
+ ],
+ "pitch": {
+  "cx": 470,
+  "cy": 178,
+  "skirt_r": 76,
+  "cap_r": 60,
+  "tick_r0": 88,
+  "tick_r1": 98,
+  "label_r": 117,
+  "sweep_deg": 300,
+  "range_st": 12,
+  "label": "PITCH"
+ },
+ "led_inout": {
+  "cx": 66,
+  "cy": 246,
+  "r": 7
+ },
+ "button_inout": {
+  "cx": 140,
+  "cy": 246,
+  "r": 26,
+  "label": "IN/OUT"
+ },
+ "switch": {
+  "cx": 762,
+  "cy": 190,
+  "title": "CHARACTER",
+  "left": "KEEP",
+  "right": "SHIFT"
+ }
+}
