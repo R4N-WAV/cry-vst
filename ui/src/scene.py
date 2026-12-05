@@ -350,11 +350,12 @@ def mat_skirt(pal, rc):
 def mat_metal(pal):
     """Nickel-plated toggle hardware: satin, slightly tarnished, scuffed."""
     nt = NT("metal")
+    nickel = (0.56, 0.54, 0.51, 1.0)   # neutral, slightly warm: the plate's blue comes only from reflection
     tarn = nt.maprange(nt.noise(60.0, 4.0), 0.45, 0.7, 0.0, 0.35)
-    col = nt.mix(tarn, pal["metal"], tuple(v * 0.55 for v in pal["metal"][:3]) + (1.0,))
-    r = nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.18, 0.3)
+    col = nt.mix(tarn, nickel, (0.36, 0.33, 0.29, 1.0))
+    r = nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.4, 0.5)
     col, r, n = weather(nt, col, r, pal, metal=True, amount=0.8)
-    nt.set(**{"Base Color": col, "Metallic": 1.0, "Roughness": r, "Normal": n})
+    nt.set(**{"Base Color": col, "Metallic": 0.55, "Roughness": r, "Normal": n})
     return nt.m
 
 
@@ -620,7 +621,7 @@ def build_switch(hold, pal):
     bat = lathe("sw_bat", prof, ch, 64)
     bat.parent = piv
     # HOLD = lever to the left, FOLLOW = lever to the right
-    piv.rotation_euler.y = math.radians(-32 if hold else 32)
+    piv.rotation_euler.y = math.radians(-24 if hold else 24)
 
 
 def build_lights_camera(scale):
