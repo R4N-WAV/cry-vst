@@ -94,21 +94,21 @@
  },
  "switch": {
   "cx": 438,
-  "cy": 100,
+  "cy": 108,
   "title": "FORMANT",
   "title_xy": [
    438,
-   172
+   66
   ],
   "left": "HOLD",
   "right": "FOLLOW",
   "left_xy": [
-   384,
-   100
+   386,
+   108
   ],
   "right_xy": [
-   497,
-   100
+   495,
+   108
   ]
  }
 }

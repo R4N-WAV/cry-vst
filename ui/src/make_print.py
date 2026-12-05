@@ -35,19 +35,19 @@ T = 0.27   # stroke
 def glyph_c():
     w = 1.36
     return w, [[(0.24, 1), (w, 1), (w - 0.13, 1 - T), (T + 0.1, 1 - T), (T, 1 - T - 0.1), (T, T),
-                (w - 0.06, T), (w + 0.08, 0), (-0.3, 0), (-0.02, 0.1), (0, 0.12), (0, 0.76)]]
+                (w - 0.06, T), (w + 0.04, 0), (0.1, 0), (0, 0.1), (0, 0.76)]]
 
 
 def glyph_r():
     w = 1.12
-    return w, [[(0, 0), (0, 1), (w - 0.22, 1), (w, 0.78), (w, 0.56), (w - T, 0.63), (w - T, 0.68),
-                (w - T - 0.06, 1 - T), (T, 1 - T), (T, 0.12), (T - 0.07, 0)]]
+    return w, [[(0, 0), (0, 1), (w - 0.22, 1), (w, 0.78), (w, 0.6), (w - T, 0.6),
+                (w - T, 1 - T), (T, 1 - T), (T, 0.12), (T - 0.07, 0)]]
 
 
 def glyph_y():
     w = 1.34
     return w, [[(0, 1), (T, 1), (T, 0.57), (w - T, 0.57), (w - T, 1), (w, 1), (w, -0.15), (w - 0.22, -0.38),
-                (-0.1, -0.38), (0.02, -0.38 + T), (w - T - 0.07, -0.38 + T), (w - T, -0.2), (w - T, 0.3),
+                (0.12, -0.38), (0.02, -0.38 + T), (w - T - 0.07, -0.38 + T), (w - T, -0.2), (w - T, 0.3),
                 (0.21, 0.3), (0, 0.51)]]
 
 
@@ -60,8 +60,7 @@ def logo_polys():
         ink += [[(x + x0, y) for x, y in poly] for poly in polys]
         x0 += w + GAP
     total = x0 - GAP
-    cuts = [[(-0.7, 0.655), (total + 0.2, 0.655), (total + 0.2, 0.625), (-0.7, 0.625)],   # slit
-            [(-0.01, 0.42), (T + 0.01, 0.48), (T + 0.01, 0.43), (-0.01, 0.37)]]              # c notch
+    cuts = [[(-0.7, 0.648), (total + 0.2, 0.648), (total + 0.2, 0.632), (-0.7, 0.632)]]   # slit
     return ink, cuts
 
 
@@ -87,7 +86,7 @@ def draw_logo(height_px, wear=True, seed=7):
     img = img.resize((W, H), Image.LANCZOS)
     a = np.asarray(img).astype(np.float32) / 255.0
     if wear:
-        a = print_wear(a, seed=seed, scale=height_px / 40.0, amount=0.35)
+        a = print_wear(a, seed=seed, scale=height_px / 40.0, amount=0.07)
     origin = (int(round(-x_min * height_px)), int(round((y_max - 1) * height_px)))
     return Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8)), origin
 

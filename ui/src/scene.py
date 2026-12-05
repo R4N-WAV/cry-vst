@@ -69,7 +69,7 @@ def palette(name):
         "ink": c(0.89, 0.16),          # cool off-white silkscreen
         "pointer": c(0.72, 0.07),      # light grey pointer paint
         "cap": c(0.075, 0.13),         # blue-black, textured
-        "skirt": c(0.27, 0.16),        # slate
+        "skirt": c(0.2, 0.16),         # slate
         "screw": c(0.075, 0.09),       # black oxide
         "cup": c(0.055, 0.10),         # button cup
         "button": c(0.045, 0.08),      # button cap
@@ -178,16 +178,6 @@ class NT:
             self._in(self.b.inputs[k], v)
 
 
-def dust(nt, base_col, amount=1.0):
-    """Sparse light dust specks on dark parts. Returns a colour socket."""
-    v = nt.n("ShaderNodeTexVoronoi", Scale=900.0)
-    nt.l(nt.tc.outputs["Object"], v.inputs["Vector"])
-    bw = nt.n("ShaderNodeRGBToBW")
-    nt.l(v.outputs["Color"], bw.inputs[0])
-    speck = nt.maprange(bw.outputs[0], 0.985 - 0.01 * amount, 1.0, 0.0, 0.35)
-    return nt.mix(speck, base_col, (0.5, 0.5, 0.5, 1.0))
-
-
 # ---------------------------------------------------------------- materials
 def dust(nt, base_col, dust_col, density=1.0):
     """Sparse light dust specks. Returns a colour socket."""
@@ -244,21 +234,63 @@ def mat_panel(pal):
     return nt.m
 
 
-def mat_oxide(name, col, pal, rough=0.4):
-    """Black-oxide / anodised metal: satin, not glossy."""
+def weather(nt, col, rough, pal, metal=False, amount=1.0):
+    """Shared wear layer for every hardware part, so they sit in the same scene as the faceplate:
+    dust settled in crevices (ambient occlusion), worn bright edges (pointiness), greasy smudges,
+    micro-scratches. Returns (colour, roughness, normal) sockets."""
+    # dust in crevices and corners
+    ao = nt.n("ShaderNodeAmbientOcclusion", Distance=0.0015)
+    ao.samples = 8
+    crev = nt.maprange(ao.outputs["AO"], 0.3, 0.85, 0.4 * amount, 0.0)
+    col = nt.mix(crev, col, tuple(v * 0.55 for v in pal["dust"][:3]) + (1.0,))
+    rough = nt.mixf(crev, rough, 0.85)
+    # worn edges: convex edges show brighter base material
+    geo = nt.n("ShaderNodeNewGeometry")
+    edge = nt.maprange(geo.outputs["Pointiness"], 0.53, 0.62, 0.0, 1.0)
+    edge = nt.math("MULTIPLY", edge, nt.maprange(nt.noise(300.0, 3.0), 0.4, 0.6, 0.0, 1.0 * amount))
+    worn = tuple(min(1.0, v * 3.0 + (0.05 if metal else 0.02)) for v in pal["metal" if metal else "dust"][:3]) + (1.0,)
+    col = nt.mix(nt.math("MULTIPLY", edge, 0.55), col, worn)
+    rough = nt.mixf(edge, rough, 0.3)
+    # smudges (fingerprints / grease film): patches of higher roughness and a faint dull haze
+    sm = nt.maprange(nt.noise(45.0, 6.0, 0.6), 0.56, 0.72, 0.0, 1.0 * amount)
+    rough = nt.mixf(sm, rough, nt.math("ADD", rough, 0.22) if not isinstance(rough, float) else rough + 0.22)
+    col = nt.mix(nt.math("MULTIPLY", sm, 0.04), col, pal["dust"])
+    # micro-scratches: two families of thin stretched-noise lines
+    lines = None
+    for rot, sc in ((0.4, 140.0), (2.1, 180.0)):
+        mp = nt.n("ShaderNodeMapping")
+        mp.inputs["Rotation"].default_value = (0.0, 0.0, rot)
+        mp.inputs["Scale"].default_value = (1.0, 45.0, 1.0)
+        nt.l(nt.tc.outputs["Object"], mp.inputs["Vector"])
+        nz = nt.n("ShaderNodeTexNoise", Scale=sc, Detail=1.0)
+        nt.l(mp.outputs[0], nz.inputs["Vector"])
+        band = nt.maprange(nt.math("ABSOLUTE", nt.math("SUBTRACT", nz.outputs["Fac"], 0.5)), 0.0, 0.012, 1.0, 0.0)
+        gate = nt.maprange(nt.noise(25.0, 2.0), 0.5, 0.65, 0.0, 1.0 * amount)
+        band = nt.math("MULTIPLY", band, gate)
+        lines = band if lines is None else nt.math("MAXIMUM", lines, band)
+    col = nt.mix(nt.math("MULTIPLY", lines, 0.3), col, worn)
+    rough = nt.mixf(lines, rough, 0.18 if metal else 0.25)
+    n = nt.bump(nt.math("MULTIPLY", lines, -1.0), 0.3, 0.00003)
+    n = nt.bump(nt.noise(500.0, 3.0), 0.05, 0.0001, n)
+    return col, rough, n
+
+
+def mat_oxide(name, col, pal, rough=0.42):
+    """Black-oxide screw metal: satin, dusty, scuffed."""
     nt = NT(name)
-    c = dust(nt, col, pal["dust"], 0.6)
-    r = nt.maprange(nt.noise(260.0, 3.0), 0.3, 0.7, rough - 0.06, rough + 0.06)
-    nt.set(**{"Base Color": c, "Metallic": 0.75, "Roughness": r})
-    nt.set(Normal=nt.bump(nt.noise(500.0, 3.0), 0.06, 0.0001))
+    c = dust(nt, col, pal["dust"], 1.0)
+    r = nt.maprange(nt.noise(260.0, 3.0), 0.3, 0.7, rough - 0.08, rough + 0.08)
+    c, r, n = weather(nt, c, r, pal, metal=True, amount=1.0)
+    nt.set(**{"Base Color": c, "Metallic": 0.7, "Roughness": r, "Normal": n})
     return nt.m
 
 
-def mat_plastic(name, col, pal, rough=0.3, coat=0.3):
+def mat_plastic(name, col, pal, rough=0.35, coat=0.2, amount=1.0):
     nt = NT(name)
-    c = dust(nt, col, pal["dust"], 0.8)
-    nt.set(**{"Base Color": c, "Roughness": rough, "Coat Weight": coat, "Coat Roughness": 0.18})
-    nt.set(Normal=nt.bump(nt.noise(400.0, 3.0), 0.04, 0.0001))
+    c = dust(nt, col, pal["dust"], 1.0)
+    r = nt.maprange(nt.noise(120.0, 3.0), 0.3, 0.7, rough - 0.05, rough + 0.08)
+    c, r, n = weather(nt, c, r, pal, amount=amount)
+    nt.set(**{"Base Color": c, "Roughness": r, "Coat Weight": coat, "Coat Roughness": 0.25, "Normal": n})
     return nt.m
 
 
@@ -272,45 +304,57 @@ def stripe(nt, width, r_from, r_to=1e9, z_min=None, z_max=None):
         m = nt.math("MULTIPLY", m, nt.math("GREATER_THAN", s.outputs[2], z_min * MM))
     if z_max is not None:
         m = nt.math("MULTIPLY", m, nt.math("LESS_THAN", s.outputs[2], z_max * MM))
-    return nt.math("MULTIPLY", m, nt.math("LESS_THAN", nt.noise(600.0, 2.0), 0.68))
+    return nt.math("MULTIPLY", m, nt.math("LESS_THAN", nt.noise(1500.0, 2.0), 0.74))
 
 
-def mat_cap(pal, rc):
-    """Sand-textured cap: strong fine grain, darker and grittier at the rim; light pointer bar."""
-    nt = NT("knob_cap")
+def radius_of(nt):
     s = nt.sep("Object")
-    r = nt.n("ShaderNodeVectorMath")
-    r.operation = "LENGTH"
     xy = nt.n("ShaderNodeCombineXYZ")
     nt.l(s.outputs[0], xy.inputs[0])
     nt.l(s.outputs[1], xy.inputs[1])
+    r = nt.n("ShaderNodeVectorMath")
+    r.operation = "LENGTH"
     nt.l(xy.outputs[0], r.inputs[0])
-    rim = nt.maprange(r.outputs["Value"], (rc - 2.4) * MM, (rc - 0.6) * MM, 0.0, 1.0)
-    col, grain = grainy(nt, pal["cap"], 900.0, 0.4, 0.035)
-    col = nt.mix(rim, col, tuple(v * 0.6 for v in pal["cap"][:3]) + (1.0,))
-    col = dust(nt, col, pal["dust"], 1.5)
-    pm = stripe(nt, 5.6, 3.5, rc - 0.4)
+    return r.outputs["Value"]
+
+
+def mat_cap(pal, rc):
+    """Flocked/sand-textured cap: coarse grain, gritty darker rim, light pointer bar."""
+    nt = NT("knob_cap")
+    rim = nt.maprange(radius_of(nt), (rc - 1.6) * MM, (rc - 0.3) * MM, 0.0, 1.0)
+    col, grain = grainy(nt, pal["cap"], 1600.0, 0.6, 0.07)
+    col = nt.mix(nt.math("MULTIPLY", rim, 0.7), col, tuple(v * 1.6 + 0.01 for v in pal["skirt"][:3]) + (1.0,))
+    col = dust(nt, col, pal["dust"], 1.0)
+    pm = stripe(nt, 4.2, 3.0, rc - 0.2)
     col = nt.mix(pm, col, pal["pointer"])
-    nt.set(**{"Base Color": col, "Roughness": nt.mixf(pm, 0.82, 0.5), "Sheen Weight": 0.3, "Sheen Roughness": 0.5})
-    nt.set(Normal=nt.bump(grain, nt.maprange(rim, 0, 1, 0.8, 1.0), 0.00025))
+    r = nt.mixf(pm, 0.86, 0.5)
+    col, r, n = weather(nt, col, r, pal, amount=0.6)
+    n = nt.bump(grain, nt.maprange(rim, 0, 1, 0.9, 1.0), 0.0003, n)
+    nt.set(**{"Base Color": col, "Roughness": r, "Sheen Weight": 0.45, "Sheen Roughness": 0.45, "Normal": n})
     return nt.m
 
 
 def mat_skirt(pal, rc):
     nt = NT("knob_skirt")
-    col = dust(nt, pal["skirt"], pal["dust"], 1.2)
+    col, grain = grainy(nt, pal["skirt"], 900.0, 0.12)
+    col = dust(nt, col, pal["dust"], 0.8)
     # brighter marker on the ledge, continuing the pointer
-    pm = stripe(nt, 5.8, rc - 1.0, 1e9, z_min=9.0)
-    col = nt.mix(pm, col, tuple(min(1.0, v * 1.25) for v in pal["pointer"][:3]) + (1.0,))
-    nt.set(**{"Base Color": col, "Roughness": nt.mixf(pm, 0.34, 0.45), "Coat Weight": 0.6, "Coat Roughness": 0.16})
-    nt.set(Normal=nt.bump(nt.noise(380.0, 3.0), 0.05, 0.0001))
+    pm = stripe(nt, 5.6, rc + 0.4, 1e9, z_min=8.8)
+    col = nt.mix(pm, col, tuple(min(1.0, v * 1.3) for v in pal["pointer"][:3]) + (1.0,))
+    r = nt.mixf(pm, 0.3, 0.45)
+    col, r, n = weather(nt, col, r, pal, amount=1.0)
+    nt.set(**{"Base Color": col, "Roughness": r, "Coat Weight": 0.45, "Coat Roughness": 0.2, "Normal": n})
     return nt.m
 
 
 def mat_metal(pal):
+    """Nickel-plated toggle hardware: satin, slightly tarnished, scuffed."""
     nt = NT("metal")
-    nt.set(**{"Base Color": pal["metal"], "Metallic": 1.0,
-              "Roughness": nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.12, 0.22)})
+    tarn = nt.maprange(nt.noise(60.0, 4.0), 0.45, 0.7, 0.0, 0.35)
+    col = nt.mix(tarn, pal["metal"], tuple(v * 0.55 for v in pal["metal"][:3]) + (1.0,))
+    r = nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.18, 0.3)
+    col, r, n = weather(nt, col, r, pal, metal=True, amount=0.8)
+    nt.set(**{"Base Color": col, "Metallic": 1.0, "Roughness": r, "Normal": n})
     return nt.m
 
 
@@ -440,7 +484,7 @@ def build_panel(pal):
 
 
 def build_screw(x, y, rot, pal):
-    m = bpy.data.materials.get("screw") or mat_oxide("screw", pal["screw"], pal, 0.42)
+    m = bpy.data.materials.get("screw") or mat_oxide("screw", pal["screw"], pal, 0.45)
     R = L["screw_r"]
     prof = [(0, -2.2), (R, -2.2)] + [(R * math.cos(a), -0.9 + 4.0 * math.sin(a))
                                     for a in [i / 16 * math.pi / 2 for i in range(16)]] + [(0, 3.1)]
@@ -460,12 +504,16 @@ def build_screw(x, y, rot, pal):
     return ob
 
 
-def faceted_r(theta, r, n=9, soft=0.5):
-    """Radius of an n-sided polygon (circumradius r) with softened corners, at angle theta."""
+def faceted_r(theta, r, n=9, soft=0.25, groove=1.1, gw=0.06):
+    """Radius of an n-facet skirt (circumradius r): flat-ish facets separated by narrow V grooves."""
     seg = 2 * math.pi / n
     t = (theta % seg) - seg / 2
     poly = r * math.cos(seg / 2) / math.cos(t)
-    return poly * (1 - soft) + r * math.cos(seg / 2) * 1.04 * soft
+    base = poly * (1 - soft) + r * math.cos(seg / 2) * 1.03 * soft
+    d = seg / 2 - abs(t)          # angular distance to the facet border
+    if d < gw:
+        base -= groove * (1 - d / gw)
+    return base
 
 
 def build_knob(pitch_st, pal):
@@ -474,18 +522,19 @@ def build_knob(pitch_st, pal):
     bpy.context.collection.objects.link(root)
     root.location = P(k["cx"], k["cy"])
     Rb, Rc = k["skirt_r"], k["cap_r"]
-    Rt = Rb - 2.2
-    # skirt: 9-sided frustum with softened corners, rounded top edge into a flat ledge around the cap
-    segs = 9 * 24
-    rows = [(0.0, Rb - 0.8, 0.0), (0.7, Rb, 0.0), (8.4, Rt, 0.0), (9.5, Rt - 0.8, 0.3), (10.2, Rt - 2.0, 0.8),
-            (10.45, Rc + 0.6, 1.0)]
+    Rt = Rb - 2.0
+    # (z, radius, roundness 0 = faceted .. 1 = round, groove depth factor)
+    rows = [(0.0, Rb - 0.8, 0.0, 0.6), (0.7, Rb, 0.0, 1.0), (8.2, Rt, 0.0, 1.0), (9.3, Rt - 0.5, 0.15, 0.9),
+            (9.9, Rt - 1.3, 0.4, 0.7), (10.15, Rt - 2.4, 0.7, 0.4), (10.2, Rc + 1.4, 1.0, 0.0),
+            (10.0, Rc + 0.7, 1.0, 0.0), (8.9, Rc + 0.6, 1.0, 0.0)]
+    segs = 9 * 40
     bm = bmesh.new()
     rings = []
-    for z, rr, roundness in rows:
+    for z, rr, roundness, gf in rows:
         ring = []
         for sgi in range(segs):
             th = 2 * math.pi * sgi / segs
-            fr = faceted_r(th, rr) * (1 - roundness) + rr * roundness
+            fr = faceted_r(th, rr, groove=1.8 * gf) * (1 - roundness) + (rr - (rr - faceted_r(th, rr, soft=1.0, groove=1.8 * gf))) * roundness
             ring.append(bm.verts.new((fr * MM * math.cos(th), fr * MM * math.sin(th), z * MM)))
         rings.append(ring)
     for zi in range(len(rows) - 1):
@@ -498,13 +547,13 @@ def build_knob(pitch_st, pal):
     skirt = mesh_obj("knob_skirt", bm, mat_skirt(pal, Rc))
     sub = skirt.modifiers.new("sub", "SUBSURF")
     sub.levels = 1
-    sub.render_levels = 2
-    # cap: flat top, small rounded edge
-    prof = [(0, 10.4), (Rc, 10.4), (Rc, 18.6)] + quarter(1.3, Rc - 1.3, 18.6, 6)[1:] + [(0, 19.9)]
-    capo = lathe("knob_cap", prof, mat_cap(pal, Rc), 160)
+    sub.render_levels = 1
+    # cap: sits down in the skirt's gap; flat top, small, crisp rounded edge
+    prof = [(0, 8.9), (Rc, 8.9), (Rc, 18.2)] + quarter(0.8, Rc - 0.8, 18.2, 6)[1:] + [(Rc * 0.5, 19.02), (0, 19.0)]
+    capo = lathe("knob_cap", prof, mat_cap(pal, Rc), 192)
     for o in (skirt, capo):
         o.parent = root
-    # the cap sits a hair off-centre and a fraction of a degree off the skirt: real parts are not perfect
+    # real parts are not perfect: the cap sits a hair off-centre and slightly rotated
     capo.location = (0.1 * MM, -0.07 * MM, 0)
     capo.rotation_euler.z = math.radians(0.7)
     skirt.rotation_euler.z = math.radians(-1.0)
@@ -516,18 +565,20 @@ def build_inout(on, pal):
     b = L["button_inout"]
     r = b["r"]
     loc = P(b["cx"], b["cy"])
-    cup_m = mat_plastic("cup", pal["cup"], pal, 0.32, 0.4)
-    lathe("btn_cup", [(r + 0.7, 0.8), (r + 0.7, 5.4), (r + 1.8, 6.5), (r + 3.6, 6.1), (r + 4.6, 2.4),
-                      (r + 4.9, 0.0), (r + 4.9, -0.5)], cup_m, 128, loc)
+    cup_m = mat_plastic("cup", pal["cup"], pal, 0.4, 0.25)
+    ring = [(r + 0.6, 0.8), (r + 0.6, 3.2)] + [(r + 2.8 - 2.2 * math.cos(a), 3.2 + 2.0 * math.sin(a))
+                                               for a in [math.pi * i / 12 for i in range(1, 12)]] + \
+        [(r + 5.0, 3.2), (r + 5.2, 1.2), (r + 5.4, 0.0), (r + 5.4, -0.5)]
+    lathe("btn_cup", ring, cup_m, 128, loc)
     lathe("btn_well", [(0, 0.8), (r + 0.8, 0.8)], cup_m, 64, loc)
-    cap_m = mat_plastic("btn_cap", pal["button"], pal, 0.2, 0.8)
-    top = 2.9 if on else 10.0   # IN: pushed down inside the cup; OUT: proud of it
+    cap_m = mat_plastic("btn_cap", pal["button"], pal, 0.26, 0.5)
+    top = 2.6 if on else 8.0   # IN: pushed down inside the cup; OUT: proud of it
     prof = [(0, 1.0), (r, 1.0), (r, top - 1.8)] + quarter(1.8, r - 1.8, top - 1.8, 6)[1:] + \
         [(r * 0.5, top + 0.25), (0, top + 0.3)]
     lathe("btn_cap", prof, cap_m, 128, loc)
     led = L["led_inout"]
     lathe("led_bezel", [(led["r"] - 0.2, 0.5), (led["r"] + 1.4, 1.4), (led["r"] + 2.3, 0.7), (led["r"] + 2.5, -0.3)],
-          mat_plastic("led_bezel", pal["cup"], pal, 0.35, 0.3), 64, P(led["cx"], led["cy"]))
+          mat_plastic("led_bezel", pal["cup"], pal, 0.4, 0.2), 64, P(led["cx"], led["cy"]))
     prof = [(0, 0.0), (led["r"], 0.0)] + [(led["r"] * math.cos(a), 2.8 * math.sin(a))
                                           for a in [i / 8 * math.pi / 2 for i in range(1, 8)]] + [(0, 2.8)]
     lathe("led", prof, mat_led(on), 64, P(led["cx"], led["cy"], 0.3))
@@ -559,13 +610,13 @@ def build_switch(hold, pal):
     piv = bpy.data.objects.new("sw_pivot", None)
     bpy.context.collection.objects.link(piv)
     piv.location = P(s["cx"], s["cy"], 9.0)
-    L0, r0, r1 = 24.0, 2.7, 1.95
+    L0, r0, r1 = 17.0, 3.3, 2.7
     prof = [(0, 0.0), (r0, 0.0)] + [(r0 + (r1 - r0) * (i / 10) ** 0.8, L0 * i / 10) for i in range(1, 11)] + \
         quarter(r1, 0.0, L0, 8)[1:-1] + [(0, L0 + r1)]
     bat = lathe("sw_bat", prof, ch, 64)
     bat.parent = piv
     # HOLD = lever to the left, FOLLOW = lever to the right
-    piv.rotation_euler.y = math.radians(-36 if hold else 36)
+    piv.rotation_euler.y = math.radians(-32 if hold else 32)
 
 
 def build_lights_camera(scale):
