@@ -123,9 +123,9 @@ set(glide_hosttest_platform ${_hp}/vst/hosting/module_linux.cpp)
 if(SMTG_WIN)
   set(glide_hosttest_platform ${_hp}/vst/hosting/module_win32.cpp)
 endif()
-add_executable(glide_hosttest tests/hosttest.cpp ${_hp}/vst/hosting/plugprovider.cpp ${_hp}/common/memorystream.cpp
-  ${_hp}/vst/moduleinfo/moduleinfoparser.cpp ${glide_hosttest_platform})
-target_link_libraries(glide_hosttest PRIVATE sdk_hosting sdk ${CMAKE_DL_LIBS})
+add_executable(glide_hosttest tests/hosttest.cpp source/glide_state.cpp ${_hp}/vst/hosting/plugprovider.cpp
+  ${_hp}/common/memorystream.cpp ${_hp}/vst/moduleinfo/moduleinfoparser.cpp ${glide_hosttest_platform})
+target_link_libraries(glide_hosttest PRIVATE glide_engine sdk_hosting sdk ${CMAKE_DL_LIBS})
 if(SMTG_LINUX)
   target_link_libraries(glide_hosttest PRIVATE stdc++fs)
 endif()

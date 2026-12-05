@@ -12,6 +12,9 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
+#include "pluginterfaces/vst/ivstprocesscontext.h"
+#include "../source/glide_state.h"
+#include "glide/pitch_math.h"
 
 #include <cmath>
 #include <cstdio>
@@ -32,6 +35,12 @@ struct Instance {
     IPtr<IEditController> ctrl;
     HostProcessData data;
     ParameterChanges changes;
+    ParameterChanges outChanges;
+    ProcessContext ctx{};
+    // Transport: when set, called per block with the block's first sample; fills ctx.
+    std::function<void(int64_t, ProcessContext&)> transport;
+    std::function<void(int64_t, int, Instance&)> onBlock;   // after each process() call
+    double appliedSt = 0.0;   // last kCurrentPitchId value reported by the processor (st)
     int block = 512;
     int32 latency = 0;
 
@@ -54,6 +63,7 @@ struct Instance {
         latency = int32(proc->getLatencySamples());
         data.prepare(*comp, maxBlock, kSample32);
         data.inputParameterChanges = &changes;
+        data.outputParameterChanges = &outChanges;
         data.processMode = mode;
         proc->setProcessing(true);
         return true;
@@ -74,12 +84,22 @@ struct Instance {
         while (pos < len) {
             const int n = int(std::min<size_t>(blockGen ? blockGen() : block, len - pos));
             changes.clearQueue();
+            outChanges.clearQueue();
             if (paramFn) paramFn(int64_t(pos), n, changes);
+            data.processContext = nullptr;
+            if (transport) { transport(int64_t(pos), ctx); data.processContext = &ctx; }
             data.numSamples = n;
             for (int c = 0; c < nch; ++c) {
                 std::copy(x[c].begin() + pos, x[c].begin() + pos + n, data.inputs[0].channelBuffers32[c]);
             }
             proc->process(data);
+            for (int32 k = 0; k < outChanges.getParameterCount(); ++k) {
+                IParamValueQueue* q = outChanges.getParameterData(k);
+                int32 off; ParamValue v;
+                if (q && q->getParameterId() == 100 && q->getPointCount() > 0 && q->getPoint(q->getPointCount() - 1, off, v) == kResultOk)
+                    appliedSt = glide::normalizedToSemitones(v);
+            }
+            if (onBlock) onBlock(int64_t(pos), n, *this);
             for (int c = 0; c < nch; ++c)
                 std::copy(data.outputs[0].channelBuffers32[c], data.outputs[0].channelBuffers32[c] + n, y[c].begin() + pos);
             pos += n;
@@ -91,6 +111,30 @@ struct Instance {
 static void addPoint(ParameterChanges& ch, ParamID id, int32 off, double v) {
     int32 idx = 0;
     if (IParamValueQueue* q = ch.addParameterData(id, idx)) { int32 pi; q->addPoint(off, v, pi); }
+}
+
+// Loads mode + DRAW curve the way a project load does: through IComponent::setState.
+static bool loadDrawState(Instance& a, const glide::DrawCurve& c, int mode, double pitchNorm = 0.5) {
+    Glide::ComponentState st;
+    st.mode = mode;
+    st.pitchNorm = pitchNorm;
+    st.curve = c;
+    auto* ms = new MemoryStream;
+    st.write(ms);
+    ms->seek(0, IBStream::kIBSeekSet, nullptr);
+    const bool ok = a.comp->setState(ms) == kResultOk;
+    ms->release();
+    return ok;
+}
+
+// 120 bpm, playing, musical position derived from the sample position (+ optional jump).
+static void playing120(int64_t pos, ProcessContext& c, double ppqOffset = 0.0, bool playing = true) {
+    c = ProcessContext{};
+    c.state = (playing ? ProcessContext::kPlaying : 0) | ProcessContext::kProjectTimeMusicValid | ProcessContext::kTempoValid;
+    c.sampleRate = 48000.0;
+    c.tempo = 120.0;
+    c.projectTimeSamples = pos;
+    c.projectTimeMusic = double(pos) / 24000.0 + ppqOffset;   // 120 bpm at 48 kHz: 24000 samples per beat
 }
 
 int main(int argc, char** argv) {
@@ -227,6 +271,111 @@ int main(int argc, char** argv) {
         for (size_t i = a.latency + 1000; i < len; ++i) m = std::max(m, std::abs(double(y[0][i]) - xm[0][i - a.latency]));
         CHECK(m == 0.0, "bypass (+12 st set) = input delayed by reported latency %d, max diff %g", a.latency, m);
         a.close();
+    }
+
+    // ---- 6. DAW and DRAW render the same trajectory to the same samples ----
+    std::printf("[DAW vs DRAW: identical trajectories]\n");
+    {
+        // 0 st until beat 2, linear to +5 st at beat 3, hold (120 bpm: 24000 samples/beat)
+        glide::DrawCurve c;
+        c.loopBeats = 8.0;
+        c.points = {{0.0, 0.0, glide::SegmentShape::Hold, 0.5}, {2.0, 0.0, glide::SegmentShape::Linear, 0.5},
+                    {3.0, 5.0, glide::SegmentShape::Hold, 0.5}};
+        auto laneSt = [](int64_t n) { return n < 48000 ? 0.0 : n < 72000 ? 5.0 * double(n - 48000) / 24000.0 : 5.0; };
+        // DAW: what a host sends for that lane: the corners plus a point at every block end
+        auto dawFn = [&](int64_t start, int n, ParameterChanges& ch) {
+            int32 idx = 0;
+            IParamValueQueue* q = ch.addParameterData(0, idx);
+            int32 pi;
+            for (int i = 0; i < n; ++i) {
+                const int64_t g = start + i;
+                if (g == 48000 || g == 72000 || i == n - 1) q->addPoint(i, glide::semitonesToNormalized(laneSt(g)), pi);
+            }
+        };
+        Instance daw, draw;
+        daw.open(module, 512, kRealtime); draw.open(module, 512, kRealtime);
+        daw.transport = [](int64_t pos, ProcessContext& cx) { playing120(pos, cx); };
+        draw.transport = daw.transport;
+        CHECK(loadDrawState(draw, c, 1), "DRAW curve + mode loaded through component state");
+        auto yd = daw.run(x, dawFn);
+        auto yr = draw.run(x, nullptr);
+        double m = 0, e = 0;
+        for (int ch = 0; ch < 2; ++ch)
+            for (size_t i = 0; i < len; ++i) { m = std::max(m, std::abs(double(yd[ch][i]) - yr[ch][i])); e = std::max(e, std::abs(double(yd[ch][i]))); }
+        std::printf("  max |DAW - DRAW| = %.3g (%.1f dB re peak)\n", m, m > 0 ? 20 * std::log10(m / e) : -999.0);
+        CHECK(m < 1e-5, "DAW and DRAW outputs agree to better than -100 dBFS");
+        CHECK(std::abs(draw.appliedSt - 5.0) < 1e-9, "DRAW applied pitch at the end = %+.6f st", draw.appliedSt);
+        daw.close(); draw.close();
+    }
+
+    // ---- 7. DRAW follows seeks and holds while stopped -------------------
+    std::printf("[DRAW transport: seek, stop]\n");
+    {
+        glide::DrawCurve c;
+        c.loopBeats = 4.0;
+        c.points = {{0.0, 0.0, glide::SegmentShape::Hold, 0.5}, {1.0, 7.0, glide::SegmentShape::Hold, 0.5},
+                    {2.0, -3.0, glide::SegmentShape::Hold, 0.5}, {3.0, 0.0, glide::SegmentShape::Hold, 0.5}};
+        Instance a;
+        a.open(module, 512, kRealtime);
+        loadDrawState(a, c, 1);
+        const int64_t seekAt = 512 * 20, stopAt = 512 * 30;   // stop at beat ~2.71, inside the -3 st step
+        a.transport = [&](int64_t pos, ProcessContext& cx) {
+            // jump from beat ~0.43 to beat 2.5 at block 20 (-3 st region); stop at block 30
+            playing120(pos, cx, pos >= seekAt ? 2.5 - double(seekAt) / 24000.0 : 0.0, pos < stopAt);
+        };
+        double before = 99, after = 99, stopped = 99, stoppedLater = 99;
+        a.onBlock = [&](int64_t pos, int, Instance& in) {
+            if (pos == seekAt - 512) before = in.appliedSt;
+            if (pos == seekAt) after = in.appliedSt;
+            if (pos == stopAt) stopped = in.appliedSt;
+            if (pos == stopAt + 512 * 30) stoppedLater = in.appliedSt;
+        };
+        a.run(x, nullptr);
+        CHECK(before == 0.0, "before the seek (beat ~0.4): %+.2f st", before);
+        CHECK(after == -3.0, "first block after seeking to beat 2.5: %+.2f st", after);
+        // stopped at beat ~2.71 (-3 st); the host keeps advancing its reported position, DRAW must hold
+        CHECK(stopped == -3.0 && stoppedLater == -3.0, "transport stopped: pitch holds (%+.2f, 30 blocks later %+.2f st)", stopped, stoppedLater);
+        a.close();
+    }
+
+    // ---- 8. mode switch is sample-accurate and never sums the sources -----
+    std::printf("[mode switch DAW -> DRAW -> DAW inside blocks]\n");
+    {
+        // DAW lane holds +3; the DRAW curve is flat 0. Switching to DRAW at a block offset must
+        // equal a DAW-only run whose lane steps from +3 to 0 at that same sample.
+        const int64_t s1 = 512 * 20 + 100, s2 = 512 * 60 + 7;
+        Instance sw, ref;
+        sw.open(module, 512, kRealtime); ref.open(module, 512, kRealtime);
+        sw.transport = [](int64_t pos, ProcessContext& cx) { playing120(pos, cx); };
+        ref.transport = sw.transport;
+        loadDrawState(sw, glide::DrawCurve::defaultCurve(), 0);
+        auto swFn = [&](int64_t start, int n, ParameterChanges& ch) {
+            if (start == 0) addPoint(ch, 0, 0, glide::semitonesToNormalized(3.0));
+            if (s1 >= start && s1 < start + n) addPoint(ch, 2, int32(s1 - start), 1.0);
+            if (s2 >= start && s2 < start + n) addPoint(ch, 2, int32(s2 - start), 0.0);
+        };
+        auto refFn = [&](int64_t start, int n, ParameterChanges& ch) {
+            const double p3 = glide::semitonesToNormalized(3.0);
+            if (start == 0) addPoint(ch, 0, 0, p3);
+            int32 idx = 0;
+            if (s1 >= start && s1 < start + n) {
+                IParamValueQueue* q = ch.addParameterData(0, idx); int32 pi;
+                if (s1 > start) q->addPoint(int32(s1 - start - 1), p3, pi);
+                q->addPoint(int32(s1 - start), 0.5, pi);
+            }
+            if (s2 >= start && s2 < start + n) {
+                IParamValueQueue* q = ch.addParameterData(0, idx); int32 pi;
+                if (s2 > start) q->addPoint(int32(s2 - start - 1), 0.5, pi);
+                q->addPoint(int32(s2 - start), p3, pi);
+            }
+        };
+        auto ys = sw.run(x, swFn);
+        auto yr = ref.run(x, refFn);
+        double m = 0;
+        for (int ch = 0; ch < 2; ++ch) for (size_t i = 0; i < len; ++i) m = std::max(m, std::abs(double(ys[ch][i]) - yr[ch][i]));
+        CHECK(m == 0.0, "mode switches at offsets 100 and 7 == DAW lane steps at the same samples (max diff %g)", m);
+        CHECK(sw.appliedSt == 3.0, "back in DAW mode the held +3 st applies again (%+.2f st)", sw.appliedSt);
+        sw.close(); ref.close();
     }
     std::printf("\n%s (%d failures)\n", gFail ? "FAILED" : "ALL PASSED", gFail);
     return gFail ? 1 : 0;

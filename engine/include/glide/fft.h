@@ -1,6 +1,7 @@
-// Glide - plain iterative radix-2 complex FFT (standard numerical primitive).
+// Glide - iterative radix-2 complex FFT (standard numerical primitive).
 #pragma once
 #include <complex>
+#include <utility>
 #include <vector>
 
 namespace glide {
@@ -16,7 +17,8 @@ private:
     void transform(cd* data, bool inv) const noexcept;
     int n_ = 0;
     std::vector<int> rev_;
-    std::vector<cd> tw_;               // e^{-2πik/n}, k < n/2
+    std::vector<std::pair<int, int>> swaps_;   // bit-reversal permutation as swap list
+    std::vector<double> twf_, twi_;    // per-stage twiddles (re, im), forward / inverse
 };
 
 } // namespace glide
