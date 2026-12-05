@@ -145,15 +145,26 @@ def save(name, source, bp, refs, f0, meta):
 VIOLIN_BODY = [(280, 4, 0), (460, 6, 2), (540, 6, 1), (1000, 3, -6), (2500, 1.6, 4), (3300, 3, -2), (5000, 2, -10)]
 
 
-def violin(name, bp, f0=440.0, dur=4.0, vib_start=0.35, seed=1, gesture=""):
+def violin(name, bp, f0=440.0, dur=4.0, vib_start=0.35, seed=1, gesture="", next_notes=()):
+    """next_notes: [(time_s, f0_hz), ...] new notes (re-bowed: 40 ms dip, 90 ms re-attack,
+    vibrato restarts) played while the bend curve keeps its value."""
     n = int(dur * F)
     t = np.arange(n) / F
-    vib = 12.0 * np.sin(2 * np.pi * 5.6 * t) * np.clip((t - vib_start) / 0.4, 0, 1)   # existing vibrato (cents)
+    base = np.full(n, f0)
+    note_start = np.zeros(n)
+    for (tn, fn) in next_notes:
+        base[t >= tn] = fn
+        note_start[t >= tn] = tn
+    vib = 12.0 * np.sin(2 * np.pi * 5.6 * t) * np.clip((t - note_start - vib_start) / 0.4, 0, 1)   # existing vibrato (cents)
     drift = 3.0 * np.sin(2 * np.pi * 0.37 * t + 1)  # slow bow/intonation wander
-    f0_inst = f0 * 2 ** ((vib + drift) / 1200)
+    f0_inst = base * 2 ** ((vib + drift) / 1200)
     p = curve_samples(bp, n)
     r = 2 ** (p / 12)
     env = envelope(n, 0.09, dur - 0.35, 0.3)
+    for (tn, _) in next_notes:   # bow change: short dip, then re-attack
+        x = t - tn
+        dip = np.where(x < -0.04, 1.0, np.where(x < 0, 1 + x / 0.04 * 0.85, 0.15 + 0.85 * np.sin(0.5 * np.pi * np.clip(x / 0.09, 0, 1)) ** 2))
+        env = env * dip
     # bow-pressure shimmer: small slow amplitude wobble common to all harmonics
     shimmer = 1 + 0.04 * np.sin(2 * np.pi * 3.1 * t + 0.4)
     src = lambda h: (1.0 / h) * (1.0 if h % 7 else 0.6)       # bowed Helmholtz-like source slope
@@ -309,6 +320,8 @@ GESTURES = {
     # exposed violin A->C slide (+3) during one bow stroke, hold, return to zero
     "violin_up3": [(0, 0), (1.0, 0), (1.4, 3), (2.4, 3), (2.75, 0)],
     "violin_down3": [(0, 0), (1.0, 0), (1.4, -3), (2.4, -3), (2.75, 0)],
+    # bend held at +2 across a re-bowed note change (A4 -> C5), then return to zero
+    "violin_newnote": [(0, 0), (0.8, 0), (1.1, 2), (3.0, 2), (3.35, 0)],
     "violin_scoop": [(0, 0), (0.9, 0), (0.98, 2), (1.6, 2), (1.6001, 0), (2.2, 0), (2.3, -2), (2.4, 2), (2.5, 0)],
     "flute": [(0, 0), (0.8, 0), (1.1, 2), (1.6, 2), (2.0, 7), (2.7, 7), (3.1, 0)],
     "flute_down": [(0, 0), (0.8, 0), (1.2, -2), (1.8, -2), (2.2, -7), (2.8, -7), (3.2, 0)],
@@ -323,6 +336,8 @@ GESTURES = {
 if __name__ == "__main__":
     violin("violin_up3", GESTURES["violin_up3"], gesture="A4, slow +3 over 400 ms, hold, return to 0 over 350 ms")
     violin("violin_down3", GESTURES["violin_down3"], gesture="A4, slow -3 over 400 ms, hold, return")
+    violin("violin_newnote", GESTURES["violin_newnote"], dur=4.2, next_notes=[(1.9, 523.25)],
+           gesture="A4 then re-bowed C5 at 1.9 s while +2 is held (value holds across the new note), return to 0")
     violin("violin_scoop", GESTURES["violin_scoop"], gesture="fast scoop +2 in 80 ms, abrupt stop to 0, fast reversal -2/+2")
     flute("flute_up", GESTURES["flute"], gesture="D5 soft: +2, then +7, return to 0")
     flute("flute_down", GESTURES["flute_down"], gesture="D5 soft: -2, then -7, return to 0")

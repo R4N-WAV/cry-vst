@@ -1,0 +1,31 @@
+{
+  "instrument": "synthetic bowed string (fixed body resonances, vibrato, bow noise)",
+  "f0": 440.0,
+  "gesture": "A4 then re-bowed C5 at 1.9 s while +2 is held (value holds across the new note), return to 0",
+  "note": "ref_natural: harmonics move through a fixed body (the 'Natural' target). ref_sampled: the body moves with the harmonics (the 'Sampled' target).",
+  "name": "violin_newnote",
+  "sample_rate": 48000,
+  "synthetic": true,
+  "bend_curve": [
+    [
+      0,
+      0
+    ],
+    [
+      0.8,
+      0
+    ],
+    [
+      1.1,
+      2
+    ],
+    [
+      3.0,
+      2
+    ],
+    [
+      3.35,
+      0
+    ]
+  ]
+}

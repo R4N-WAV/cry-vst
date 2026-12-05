@@ -1,0 +1,6 @@
+# seconds,semitones A4 then re-bowed C5 at 1.9 s while +2 is held (value holds across the new note), return to 0
+0.000000,0.000000
+0.800000,0.000000
+1.100000,2.000000
+3.000000,2.000000
+3.350000,0.000000
