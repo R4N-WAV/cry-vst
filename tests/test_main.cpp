@@ -248,7 +248,9 @@ static void testSection7() {
         truth[n] = std::cos(2 * std::numbers::pi * f * n / F + delta);
         delta += 2 * std::numbers::pi * f / F * (std::exp2(pt[n] / 12) - 1);
     }
-    EngineConfig cfg; cfg.fftSize = N; cfg.hop = H; cfg.debugSingleRegionHz = f; cfg.phaseRecovery = false;
+    // The probe measures the exact kernel against its oracle (the shared
+    // synthesis is bounded separately against this exact path).
+    EngineConfig cfg; cfg.fftSize = N; cfg.hop = H; cfg.debugSingleRegionHz = f; cfg.phaseRecovery = false; cfg.sharedSynthesis = false;
     cfg.hiTaperStart = 0.999; cfg.hiTaperEnd = 0.9999; cfg.loTaperHz = 1e-6;
     auto y = renderEngine(cfg, F, {x}, pt);
     std::vector<double> e(len);
@@ -302,7 +304,8 @@ static void testStereo() {
     std::vector<double> neg(len); for (size_t i = 0; i < len; ++i) neg[i] = -m[i];
     auto z = renderEngine(cfg, F, {m, neg}, p);
     double ap = 0, lev = 0; for (size_t i = 0; i < len; ++i) { ap = std::max(ap, std::abs(z[0][i] + z[1][i])); lev = std::max(lev, std::abs(z[0][i])); }
-    CHECK(ap < 1e-9 && lev > 0.1, "anti-phase not preserved: %g (level %g)", ap, lev);
+    // 1e-6: the v1.1.0 shared synthesis transforms are single precision (~ -120 dB)
+    CHECK(ap < 1e-6 && lev > 0.1, "anti-phase not preserved: %g (level %g)", ap, lev);
     std::vector<double> sil(len, 0.0);
     auto s = renderEngine(cfg, F, {sil, sil}, p);
     double sm = 0; bool finite = true;
@@ -313,6 +316,54 @@ static void testStereo() {
     auto b = renderEngine(cfg, F, {bad}, p);
     bool fin = true; for (double v : b[0]) fin = fin && std::isfinite(v);
     CHECK(fin, "non-finite input leaked");
+}
+
+// v1.1.0 shared synthesis against the exact per-region path (the oracle):
+// bounded residual on dense stereo material through a bend, a hold and a
+// fast reversal, and a bounded number of inverse transforms per grain.
+static void testSharedSynthesis() {
+    section("shared synthesis vs exact per-region path");
+    const double F = 48000; const size_t len = 4 * 48000;
+    std::vector<double> l(len), r(len), p(len);
+    std::mt19937 rng(5); std::normal_distribution<double> g(0, 0.01);
+    for (size_t n = 0; n < len; ++n) {
+        const double t = double(n) / F;
+        double a = 0, b = 0;
+        for (int h = 1; h <= 12; ++h) {
+            const double vib = 0.004 * std::sin(2 * std::numbers::pi * 5.5 * t);
+            a += 0.3 / h * std::sin(2 * std::numbers::pi * 220 * h * (t + vib / (2 * std::numbers::pi * 5.5)));
+            b += 0.25 / h * std::sin(2 * std::numbers::pi * 331 * h * t + h);
+        }
+        l[n] = a + 0.5 * b + g(rng); r[n] = 0.6 * a - b + g(rng);
+        p[n] = t < 0.5 ? 0.0 : t < 1.5 ? 4.0 * (t - 0.5) : t < 2.5 ? 4.0 : 4.0 - 24.0 * (t - 2.5);   // ramp, hold, fast reversal
+        if (p[n] < -7.0) p[n] = -7.0;
+    }
+    EngineConfig ex; ex.sharedSynthesis = false;
+    EngineConfig sh;
+    auto ye = renderEngine(ex, F, {l, r}, p);
+    auto ys = renderEngine(sh, F, {l, r}, p);
+    for (int c = 0; c < 2; ++c) {
+        std::vector<double> d(len);
+        double ref = 0; for (size_t i = 0; i < len; ++i) { d[i] = ys[c][i] - ye[c][i]; ref += ye[c][i] * ye[c][i]; }
+        const double db = dbRms(d, 0, len) - 10 * std::log10(ref / len);
+        std::printf("  ch%d residual %.1f dB rel. signal\n", c, db);
+        CHECK(db < -45.0, "shared vs exact residual %.1f dB", db);
+    }
+    SpectralEngine e; e.prepare(F, 2, sh);
+    std::vector<float> dummy;
+    const auto& st = [&]() -> const EngineStats& {
+        std::vector<double> o0(512), o1(512);
+        for (size_t pos = 0; pos + 512 <= len; pos += 512) {
+            const double* ip[2] = {l.data() + pos, r.data() + pos}; double* op[2] = {o0.data(), o1.data()};
+            e.process(ip, op, 2, 512, p.data() + pos, nullptr);
+        }
+        return e.stats();
+    }();
+    const double synth = double(st.framesSynthesized - st.identityFrames);
+    const double perGrain = double(st.inverseFFTs) / std::max(1.0, synth);
+    std::printf("  inverse FFTs per synthesized grain %.1f (shared %llu, exact %llu, demoted %llu regions)\n", perGrain,
+                (unsigned long long)st.regionsShared, (unsigned long long)st.regionsFallback, (unsigned long long)st.regionsDemoted);
+    CHECK(perGrain <= 2.0 * (sh.fftSize / sh.hop + 1) + 2.0 * sh.maxFallback + 1.0, "too many transforms per grain: %.1f", perGrain);
 }
 
 static void testReturnToZero() {
@@ -385,6 +436,7 @@ int main() {
     testSection7();
     testHeldPitch();
     testStereo();
+    testSharedSynthesis();
     testReturnToZero();
     testProcessorContract();
     std::printf("\n%d checks passed, %d failed\n", gPass, gFail);

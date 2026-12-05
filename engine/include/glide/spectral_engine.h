@@ -24,6 +24,7 @@
 namespace glide {
 
 enum class Kernel : uint8_t { SampleVarying = 0, FrameConstant = 1 };
+enum class SharedBasis : uint8_t { HopHermite = 0, Chebyshev = 1, Auto = 2 };
 
 struct EngineConfig {
     int fftSize = 2048;
@@ -79,6 +80,24 @@ struct EngineConfig {
     double timbreKernelOct = 0.5;    // half-width of the triangular confidence kernel
     double timbreSlewDbPerSec = 200.0;
 
+    // Synthesis (v1.1.0).  Shared: every region's phase residual after an
+    // integer-bin spectral translation, rho_j(i) = exp(i(d_j(i) - 2*pi*s_j*i/N)),
+    // is represented in a small basis over the grain (HopHermite: cubic
+    // Hermite spline with nodes on the hop grid, 2(N/H+1) functions;
+    // Chebyshev: a series of chebOrder terms, kept as a measured comparator).
+    // All regions then share one inverse transform per basis function and
+    // channel (paired two per complex transform).  A region whose fit,
+    // checked between the nodes and weighted by the synthesis window, misses
+    // sharedTol (relative to the grain's total amplitude) is synthesized by the
+    // exact per-region path, at most maxFallback regions per grain.
+    // sharedSynthesis = false: the exact per-region path for every region.
+    bool sharedSynthesis = true;
+    SharedBasis sharedBasis = SharedBasis::Chebyshev;
+    int chebOrder = 24;
+    double autoBudget = 1.0;          // Auto: try Chebyshev when the spline's missing error > autoBudget*sharedTol*grain
+    double sharedTol = 3e-4;
+    int maxFallback = 6;              // exact-path regions per grain (bounds the worst case)
+
     // Test fixture only: a single region covering bins 1..N/2-1 owned by a
     // track with this known frequency (reproduces the §7 probe). 0 = off.
     double debugSingleRegionHz = 0.0;
@@ -87,6 +106,7 @@ struct EngineConfig {
 struct EngineStats {
     uint64_t framesAnalyzed = 0, framesSynthesized = 0, identityFrames = 0;
     uint64_t regionsSynthesized = 0, peaksTotal = 0, birthsTotal = 0, onsets = 0;
+    uint64_t regionsShared = 0, regionsFallback = 0, regionsDemoted = 0, grainsHermite = 0, grainsChebyshev = 0, inverseFFTs = 0, forwardFFTs = 0, chebTermsUsed = 0;
     int activeTracks = 0;
 };
 
@@ -124,7 +144,6 @@ private:
         double d = 0.0;
         int64_t genNext = 0;
         int64_t lastNonzero = INT64_MIN;
-        std::vector<cd> phasor;      // ring indexed by absolute sample
         std::vector<double> dRing;   // d history (for handover inheritance)
         int64_t anchorAt = INT64_MIN;
         double fPrev = 0.0; int64_t lastMatchFrame = INT64_MIN, prevMatchFrame = INT64_MIN;
@@ -136,6 +155,7 @@ private:
     struct Frame {
         int64_t index = 0;
         bool silent = true;
+        bool dualMono = false;               // all channels bit-identical over the grain
         std::vector<std::vector<cd>> spec;   // per channel, N/2+1 bins
         std::vector<Region> regions;
         std::vector<double> envH;            // envelope knot values (ln amplitude)
@@ -145,7 +165,7 @@ private:
     void ingest(const double* const* in, int ch, int i, double pSt, double q);
     void analyze(int64_t m);
     void synthesize(int64_t m);
-    void generatePhase(Track& t, int tid, int64_t upTo, bool needPhasor);
+    void generatePhase(Track& t, int tid, int64_t upTo);
     double trackFreqAt(Track& t, int64_t n) const;
     void initNewborn(Track& t, int64_t m, int64_t start, int bin, double f);
     void pushKnot(Track& t, int64_t n, double f);
@@ -210,6 +230,31 @@ private:
     std::vector<double> lastEnv_;
     bool haveEnv_ = false;
     std::vector<uint8_t> tUsedScratch_;
+
+    // shared synthesis
+    struct Basis {
+        SharedBasis kind = SharedBasis::HopHermite;
+        int M = 0;
+        std::vector<std::vector<double>> Tw;   // M x N: basis_m(i) * win_i / N
+        std::vector<int> supLo, supHi;         // support of each basis function in the grain
+        std::vector<int> checkIdx, nodeIdx;
+        std::vector<double> checkT, nodeInv;   // (#check) x M ; Chebyshev: M x M node inverse
+    };
+    struct Plan { std::vector<cd> coef; std::vector<double> err; std::vector<int> m; std::vector<uint8_t> mode; };
+    void buildHermiteBasis(Basis& B);
+    void buildChebyshevBasis(Basis& B, int M);
+    void synthesizeShared(int64_t m, Frame& fr, const std::vector<int>& own, bool allUnity, double rMin, double rMax);
+    Basis bases_[2];
+    Plan plan_[2];
+    int nBases_ = 0, Mmax_ = 0;
+    std::vector<std::vector<std::vector<cd>>> Z_;  // [channel][m][N]
+    FFTf fftf_;
+    std::vector<float> fRe_, fIm_;
+    std::vector<std::vector<double>> outAcc_;   // per channel, one grain
+    std::vector<cd> rhoN_, phas_;
+    std::vector<double> wgt_, regAmp_, regDc0_;
+    std::vector<int> regS_, fbOrder_;
+    std::vector<uint8_t> regMode_;           // 0 identity, 1 shared, 2 exact fallback
 
     EngineStats stats_{};
 };

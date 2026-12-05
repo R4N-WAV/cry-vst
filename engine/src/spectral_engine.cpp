@@ -79,7 +79,7 @@ void SpectralEngine::prepare(double sampleRate, int maxChannels, const EngineCon
     const int numBands = int(std::ceil(std::log2(nyq / cfg_.bandLowHz) * cfg_.bandsPerOctave)) + 2;
     const int maxTracks = cfg_.maxPeaks * 2 + numBands + 8;
     tracks_.assign(maxTracks, Track{});
-    for (auto& t : tracks_) { t.knots.assign(kKnotCap, Knot{}); t.phasor.assign(P_, cd(1.0, 0.0)); t.dRing.assign(P_, 0.0); }
+    for (auto& t : tracks_) { t.knots.assign(kKnotCap, Knot{}); t.dRing.assign(P_, 0.0); }
     bandTrack_.assign(numBands, -1);
 
     frames_.assign(A_ + 2, Frame{});
@@ -108,6 +108,28 @@ void SpectralEngine::prepare(double sampleRate, int maxChannels, const EngineCon
     for (auto& f : frames_) f.pkX.clear();
     frameOwners_.assign(A_ + 2, std::vector<int>(half_ + 1, -1));
     lastEnv_.assign(K, 0.0);
+
+    // Shared synthesis tables (all built here; process() never allocates).
+    nBases_ = 0; Mmax_ = 0;
+    if (cfg_.sharedSynthesis) {
+        if (cfg_.sharedBasis != SharedBasis::Chebyshev) buildHermiteBasis(bases_[nBases_++]);
+        if (cfg_.sharedBasis != SharedBasis::HopHermite) buildChebyshevBasis(bases_[nBases_++], std::clamp(cfg_.chebOrder, 1, 64));
+        for (int b = 0; b < nBases_; ++b) Mmax_ = std::max(Mmax_, bases_[b].M);
+        Z_.assign(channels_, std::vector<std::vector<cd>>(Mmax_, std::vector<cd>(N_)));
+        fftf_.prepare(N_);
+        fRe_.assign(N_, 0.f); fIm_.assign(N_, 0.f);
+        outAcc_.assign(channels_, std::vector<double>(N_, 0.0));
+        rhoN_.assign(Mmax_, cd());
+        const size_t maxRegions = size_t(cfg_.maxPeaks + numBands + 4);
+        regS_.assign(maxRegions, 0); regAmp_.assign(maxRegions, 0.0); regDc0_.assign(maxRegions, 0.0);
+        regMode_.assign(maxRegions, 0); fbOrder_.reserve(maxRegions);
+        for (int b = 0; b < 2; ++b) {
+            plan_[b].coef.assign(maxRegions * size_t(Mmax_), cd());
+            plan_[b].err.assign(maxRegions, 0.0); plan_[b].m.assign(maxRegions, 0); plan_[b].mode.assign(maxRegions, 0);
+        }
+    }
+    phas_.assign(N_, cd(1.0, 0.0));
+    wgt_.assign(half_ + 1, 0.0);
     reset();
 }
 
@@ -305,14 +327,42 @@ void SpectralEngine::analyze(int64_t m) {
     const double binHz = F_ / N_;
 
     std::fill(power_.begin(), power_.end(), 0.0);
-    for (int ch = 0; ch < channels_; ++ch) {
-        const auto& ring = inRing_[ch];
-        for (int j = 0; j < N_; ++j) work_[j] = cd(ring[(start + j) & Rmask_] * win_[j], 0.0);
-        fft_.forward(work_.data());
-        for (int k = 0; k <= half_; ++k) {
-            fr.spec[ch][k] = work_[k];
-            power_[k] += std::norm(work_[k]);
+    // Identical channels (a mono source on a stereo track) are analysed and
+    // synthesized once, which also keeps their outputs bit-identical.
+    fr.dualMono = channels_ > 1 && cfg_.sharedSynthesis;
+    for (int ch = 1; ch < channels_ && fr.dualMono; ++ch)
+        for (int j = 0; j < N_; ++j) { const int64_t q = (start + j) & Rmask_; if (inRing_[ch][q] != inRing_[0][q]) { fr.dualMono = false; break; } }
+    const int nAna = fr.dualMono ? 1 : channels_;
+    // two real channels per complex transform: y = a + i b,
+    // A[k] = (Y[k] + conj(Y[N-k]))/2, B[k] = (Y[k] - conj(Y[N-k]))/(2i)
+    for (int ch = 0; ch < nAna; ch += 2) {
+        const bool two = ch + 1 < nAna;
+        const auto& ra = inRing_[ch];
+        if (two) {
+            const auto& rb = inRing_[ch + 1];
+            for (int j = 0; j < N_; ++j) { const int64_t q = (start + j) & Rmask_; work_[j] = cd(ra[q] * win_[j], rb[q] * win_[j]); }
+        } else {
+            for (int j = 0; j < N_; ++j) work_[j] = cd(ra[(start + j) & Rmask_] * win_[j], 0.0);
         }
+        fft_.forward(work_.data());
+        ++stats_.forwardFFTs;
+        for (int k = 0; k <= half_; ++k) {
+            if (two) {
+                const cd y = work_[k], yc = std::conj(work_[(N_ - k) & (N_ - 1)]);
+                const cd A = 0.5 * (y + yc);
+                const cd D = 0.5 * (y - yc);
+                const cd B(D.imag(), -D.real());   // D / i
+                fr.spec[ch][k] = A; fr.spec[ch + 1][k] = B;
+                power_[k] += std::norm(A) + std::norm(B);
+            } else {
+                fr.spec[ch][k] = work_[k];
+                power_[k] += std::norm(work_[k]);
+            }
+        }
+    }
+    if (fr.dualMono) {
+        for (int ch = 1; ch < channels_; ++ch) fr.spec[ch] = fr.spec[0];
+        for (int k = 0; k <= half_; ++k) power_[k] *= channels_;
     }
     ++stats_.framesAnalyzed;
 
@@ -614,9 +664,8 @@ double SpectralEngine::confidenceAt(const Frame& fr, double hz) const {
     return W;
 }
 
-void SpectralEngine::generatePhase(Track& t, int /*tid*/, int64_t upTo, bool needPhasor) {
+void SpectralEngine::generatePhase(Track& t, int /*tid*/, int64_t upTo) {
     const double invF = 1.0 / F_;
-    const int64_t phasorFrom = upTo - N_;
     // next onset at or after genNext
     int64_t nextOnset = INT64_MAX;
     size_t oi = 0;
@@ -629,26 +678,49 @@ void SpectralEngine::generatePhase(Track& t, int /*tid*/, int64_t upTo, bool nee
     };
     if (cfg_.transientReanchor == 1) seekOnset(t.genNext);
     else if (cfg_.transientReanchor == 2 && t.anchorAt >= t.genNext) nextOnset = t.anchorAt;
-    for (int64_t n = t.genNext; n < upTo; ++n) {
-        const int64_t s = n & Rmask_;
+    // trackFreqAt(t, n) evaluated per knot segment: f(n) = f0 + slope*(n - n0)
+    // (same interpolation as trackFreqAt, rounding aside), and the loop is
+    // split at knots and onsets so its body has no searches or divisions.
+    int nextKnot = 0;   // first knot with k.n > n
+    auto knotAt = [&](int i) -> const Knot& { return t.knots[(t.knotHead + i) % kKnotCap]; };
+    const double kInc = kTau * invF;
+    const bool band = t.isBand;
+    int64_t n = t.genNext;
+    while (n < upTo) {
         if (n == nextOnset) { t.d = 0.0; if (cfg_.transientReanchor == 1) { ++oi; seekOnset(n + 1); } else { nextOnset = INT64_MAX; t.anchorAt = INT64_MIN; } }
-        if (t.d != 0.0) t.lastNonzero = n;
-        t.dRing[n & Pmask_] = t.d;
-        if (needPhasor && n >= phasorFrom) t.phasor[n & Pmask_] = (t.d == 0.0) ? cd(1.0, 0.0) : cd(std::cos(t.d), std::sin(t.d));
-        const double r = rRing_[s];
-        if (recRing_[s] && r == 1.0) {
-            if (t.d != 0.0) {
-                double d = std::remainder(t.d, kTau);
-                const double st = kTau * std::max(trackFreqAt(t, n) * recoveryEps_, t.isBand ? 2.0 : 0.0) * invF;
-                if (std::abs(d) <= st) d = 0.0;
-                else d -= (d > 0 ? st : -st);
-                t.d = d;
+        // frequency segment containing n
+        double f0, slope = 0.0; int64_t n0 = n, segEnd = upTo;
+        if (t.knotCount == 0) f0 = t.fLast;
+        else {
+            while (nextKnot < t.knotCount && knotAt(nextKnot).n <= n) ++nextKnot;
+            if (nextKnot == 0) { f0 = knotAt(0).f; segEnd = std::min(segEnd, knotAt(0).n); }
+            else if (nextKnot == t.knotCount) f0 = knotAt(nextKnot - 1).f;
+            else {
+                const Knot& p = knotAt(nextKnot - 1); const Knot& k = knotAt(nextKnot);
+                f0 = p.f; n0 = p.n; slope = (k.f - p.f) / double(k.n - p.n);
+                segEnd = std::min(segEnd, k.n);
             }
-        } else if (r != 1.0) {
-            const double f = trackFreqAt(t, n);
-            t.d += kTau * (r - 1.0) * f * invF;
-            if (std::abs(t.d) > 1e4) t.d = std::remainder(t.d, kTau);
         }
+        if (nextOnset > n && nextOnset < segEnd) segEnd = nextOnset;
+        double d = t.d;
+        int64_t lastNz = t.lastNonzero;
+        for (; n < segEnd; ++n) {
+            const int64_t s = n & Rmask_;
+            if (d != 0.0) lastNz = n;
+            t.dRing[n & Pmask_] = d;
+            const double r = rRing_[s];
+            if (r != 1.0) {
+                d += kInc * (r - 1.0) * (f0 + slope * double(n - n0));
+                if (std::abs(d) > 1e4) d = std::remainder(d, kTau);
+            } else if (recRing_[s] && d != 0.0) {
+                double w = std::remainder(d, kTau);
+                const double st = kInc * std::max((f0 + slope * double(n - n0)) * recoveryEps_, band ? 2.0 : 0.0);
+                if (std::abs(w) <= st) w = 0.0;
+                else w -= (w > 0 ? st : -st);
+                d = w;
+            }
+        }
+        t.d = d; t.lastNonzero = lastNz;
     }
     if (t.genNext < upTo) t.genNext = upTo;
 }
@@ -681,7 +753,7 @@ void SpectralEngine::synthesize(int64_t m) {
     for (size_t ti = 0; ti < tracks_.size(); ++ti) {
         Track& t = tracks_[ti];
         if (!t.inUse) continue;
-        generatePhase(t, int(ti), end, t.lastOwnedFrame >= m);
+        generatePhase(t, int(ti), end);
     }
 
     double rMin = 1e300, rMax = -1e300;
@@ -758,6 +830,11 @@ void SpectralEngine::synthesize(int64_t m) {
 
     for (int64_t n = std::max<int64_t>(start, 0); n < end; ++n) wetRing_[n & Rmask_] = 1;
     const double invN = 1.0 / N_;
+    if (nBases_ > 0 && !frameConst) {
+        synthesizeShared(m, fr, own, allUnity, rMin, rMax);
+        freeRetiredTracks(m);
+        return;
+    }
 
     for (int ch = 0; ch < nch; ++ch) {
         auto& acc = accRing_[ch];
@@ -776,6 +853,7 @@ void SpectralEngine::synthesize(int64_t m) {
         }
         {
             fft_.inverse(grain_.data());
+            ++stats_.inverseFFTs;
             for (int i = 0; i < N_; ++i) {
                 const int64_t n = start + i;
                 if (n < 0) continue;
@@ -806,6 +884,7 @@ void SpectralEngine::synthesize(int64_t m) {
             }
             if (!any) continue;
             fft_.inverse(grain_.data());
+            ++stats_.inverseFFTs;
             if (frameConst) {
                 const double w0 = kTau * rg.delta / F_;
                 for (int i = 0; i < N_; ++i) {
@@ -816,10 +895,15 @@ void SpectralEngine::synthesize(int64_t m) {
                     acc[n & Rmask_] += re * invN * win_[i];
                 }
             } else {
+                // v1.1.0: the phasor is taken from the phase history of every
+                // sample of the grain (v1.0.0 read a ring that was only
+                // refreshed while the track owned a region, so a track that
+                // regained a region could be synthesized with stale phases).
                 for (int i = 0; i < N_; ++i) {
                     const int64_t n = start + i;
                     if (n < 0) continue;
-                    const cd& p = t.phasor[n & Pmask_];
+                    const double dn = t.dRing[n & Pmask_];
+                    const cd p = dn == 0.0 ? cd(1.0, 0.0) : cd(std::cos(dn), std::sin(dn));
                     const double re = grain_[i].real() * p.real() - grain_[i].imag() * p.imag();
                     acc[n & Rmask_] += re * invN * win_[i];
                 }
@@ -827,6 +911,410 @@ void SpectralEngine::synthesize(int64_t m) {
         }
     }
     freeRetiredTracks(m);
+}
+
+void SpectralEngine::buildHermiteBasis(Basis& B) {
+    // Cubic Hermite spline with nodes on the hop grid of the grain (local
+    // i = kH, k = 0..N/H).  Track frequencies are linear between knots placed
+    // at analysis centres, i.e. on this grid, so for a smooth command the
+    // phase residual is smooth inside every segment and C1 at the nodes,
+    // which a C1 cubic spline represents.  Basis 2k = value at node k,
+    // 2k+1 = slope (per sample) at node k; each is nonzero on two segments.
+    const int K = N_ / H_;
+    B.kind = SharedBasis::HopHermite;
+    B.M = 2 * (K + 1);
+    B.Tw.assign(B.M, std::vector<double>(N_, 0.0));
+    B.supLo.assign(B.M, 0); B.supHi.assign(B.M, 0);
+    auto basisAt = [&](int i, double* out) {
+        std::fill(out, out + B.M, 0.0);
+        const int k = std::min(i / H_, K - 1);
+        const double t = double(i - k * H_) / H_;
+        const double t2 = t * t, t3 = t2 * t;
+        out[2 * k] = 2 * t3 - 3 * t2 + 1;
+        out[2 * k + 1] = H_ * (t3 - 2 * t2 + t);
+        out[2 * k + 2] = -2 * t3 + 3 * t2;
+        out[2 * k + 3] = H_ * (t3 - t2);
+    };
+    std::vector<double> v(B.M);
+    for (int i = 0; i < N_; ++i) {
+        basisAt(i, v.data());
+        for (int m = 0; m < B.M; ++m) B.Tw[m][i] = v[m] * win_[i] / N_;
+    }
+    for (int k = 0; k <= K; ++k) for (int q = 0; q < 2; ++q) {
+        B.supLo[2 * k + q] = std::max(0, (k - 1) * H_);
+        B.supHi[2 * k + q] = std::min(N_, (k + 1) * H_);
+    }
+    B.checkIdx.clear();
+    for (int k = 0; k < K; ++k) for (int q = 1; q < 4; ++q) B.checkIdx.push_back(k * H_ + q * H_ / 4);
+    B.checkT.assign(B.checkIdx.size() * size_t(B.M), 0.0);
+    for (size_t q = 0; q < B.checkIdx.size(); ++q) basisAt(B.checkIdx[q], &B.checkT[q * size_t(B.M)]);
+}
+
+void SpectralEngine::buildChebyshevBasis(Basis& B, int M) {
+    // Chebyshev series over the grain, interpolated at (rounded) Chebyshev
+    // nodes; graceful where the command itself has a kink inside the grain.
+    B.kind = SharedBasis::Chebyshev;
+    B.M = M;
+    const double hN = double(half_);
+    auto xOf = [&](int i) { return (double(i) - hN) / hN; };
+    auto cheb = [](double x, int Mm, double* T) {
+        T[0] = 1.0; if (Mm > 1) T[1] = x;
+        for (int m = 2; m < Mm; ++m) T[m] = 2.0 * x * T[m - 1] - T[m - 2];
+    };
+    B.nodeIdx.resize(M);
+    for (int k = 0; k < M; ++k) {
+        const double x = std::cos(std::numbers::pi_v<double> * (k + 0.5) / M);
+        B.nodeIdx[k] = std::clamp(int(std::lround(hN + x * hN)), 0, N_ - 1);
+    }
+    std::sort(B.nodeIdx.begin(), B.nodeIdx.end());
+    for (int k = 1; k < M; ++k) if (B.nodeIdx[k] <= B.nodeIdx[k - 1]) throw std::runtime_error("chebOrder too large for fftSize");
+    // inverse of V[k][m] = T_m(x(node_k)) by Gauss-Jordan with partial pivoting
+    std::vector<double> V(size_t(M) * M), I(size_t(M) * M, 0.0);
+    for (int k = 0; k < M; ++k) { cheb(xOf(B.nodeIdx[k]), M, &V[size_t(k) * M]); I[size_t(k) * M + k] = 1.0; }
+    for (int col = 0; col < M; ++col) {
+        int piv = col;
+        for (int r = col + 1; r < M; ++r) if (std::abs(V[size_t(r) * M + col]) > std::abs(V[size_t(piv) * M + col])) piv = r;
+        for (int j = 0; j < M; ++j) { std::swap(V[size_t(col) * M + j], V[size_t(piv) * M + j]); std::swap(I[size_t(col) * M + j], I[size_t(piv) * M + j]); }
+        const double d = V[size_t(col) * M + col];
+        for (int j = 0; j < M; ++j) { V[size_t(col) * M + j] /= d; I[size_t(col) * M + j] /= d; }
+        for (int r = 0; r < M; ++r) {
+            if (r == col) continue;
+            const double f = V[size_t(r) * M + col];
+            if (f == 0.0) continue;
+            for (int j = 0; j < M; ++j) { V[size_t(r) * M + j] -= f * V[size_t(col) * M + j]; I[size_t(r) * M + j] -= f * I[size_t(col) * M + j]; }
+        }
+    }
+    B.nodeInv = I;
+    B.checkIdx.clear();
+    B.checkIdx.push_back(B.nodeIdx.front() / 2);
+    for (int k = 1; k < M; ++k) B.checkIdx.push_back((B.nodeIdx[k - 1] + B.nodeIdx[k]) / 2);
+    B.checkIdx.push_back((B.nodeIdx.back() + N_ - 1) / 2);
+    B.checkT.assign(B.checkIdx.size() * size_t(M), 0.0);
+    for (size_t q = 0; q < B.checkIdx.size(); ++q) cheb(xOf(B.checkIdx[q]), M, &B.checkT[q * size_t(M)]);
+    B.Tw.assign(M, std::vector<double>(N_));
+    std::vector<double> T(M);
+    for (int i = 0; i < N_; ++i) {
+        cheb(xOf(i), M, T.data());
+        for (int m = 0; m < M; ++m) B.Tw[m][i] = T[m] * win_[i] / N_;
+    }
+    B.supLo.assign(M, 0); B.supHi.assign(M, N_);
+}
+
+// Shared synthesis (v1.1.0).  For a region j with translation phase d_j and
+// analytic grain g_j = IFFT(G_j), the exact contribution is
+//     Re(g_j(i) e^{i d_j(i)}) w(i) / N.
+// Choose the integer bin s_j nearest the instantaneous translation at the grain
+// centre.  Then e^{i d_j(i)} = e^{2 pi i s_j i/N} rho_j(i), and
+// g_j(i) e^{2 pi i s_j i/N} = IFFT(G_j circularly shifted by s_j)(i) exactly.
+// rho_j is smooth (fractional-bin remainder and bend curvature); with
+// rho_j ~ sum_m c_jm T_m(x_i), the sum over regions becomes
+//     sum_m T_m(x_i) IFFT( sum_j c_jm shift(G_j, s_j) )(i),
+// i.e. one inverse transform per Chebyshev term instead of one per region.
+// Because T_m and w are real only Re(IFFT(Z_m)) is needed, so two terms share
+// one complex transform via Hermitian symmetrisation.
+void SpectralEngine::synthesizeShared(int64_t m, Frame& fr, const std::vector<int>& own, bool allUnity,
+                                      double rMin, double rMax) {
+    (void)m;
+    const int64_t c = fr.index * H_;
+    const int64_t start = c - half_;
+    const double binHz = F_ / N_;
+    const int nch = fr.dualMono ? 1 : channels_;   // dual mono: channel 0 is computed and copied
+    const int64_t mask = N_ - 1;
+    const size_t nReg = fr.regions.size();
+    auto addTo = [&](int ch, int64_t s, double v) {
+        if (fr.dualMono) { for (int c2 = 0; c2 < channels_; ++c2) accRing_[c2][s] += v; }
+        else accRing_[ch][s] += v;
+    };
+    const double invN = 1.0 / N_;
+
+    auto regionWeight = [&](double dMax, double dMin, double gain, int k) {
+        const double hz = k * binHz;
+        double wgt = gain;
+        if (dMax > 0.0) { const double th = hiTaper(hz); wgt *= th > 1e-9 ? std::min(1.0, hiTaper(hz + dMax) / th) : 0.0; }
+        if (dMin < 0.0) { const double tl = loTaper(hz); wgt *= tl > 1e-9 ? std::min(1.0, loTaper(hz + dMin) / tl) : 0.0; }
+        return wgt;
+    };
+    // Region amplitudes: the series error of a region is judged against the
+    // whole grain (all channels), so a weak region may carry a larger relative
+    // phase error than a strong one for the same absolute error.
+    double eTot = 0.0;
+    for (size_t r = 0; r < nReg; ++r) {
+        const Region& rg = fr.regions[r];
+        double e = 0.0;
+        for (int ch = 0; ch < nch; ++ch)
+            for (int k = rg.k0; k <= rg.k1; ++k) if (own[k] == rg.track) e += std::norm(fr.spec[ch][k]);
+        regAmp_[r] = std::sqrt(e);
+        eTot += e;
+    }
+    const double ampTot = std::sqrt(eTot);
+
+    // ---- per-region plan (shared by all channels) ---------------------------
+    // Integer translation and centre phase per region (basis independent).
+    for (size_t r = 0; r < nReg; ++r) {
+        const Region& rg = fr.regions[r];
+        const Track& t = tracks_[rg.track];
+        const bool regIdentity = allUnity && rg.gainLog == 0.0 && t.lastNonzero < start;
+        if (regIdentity) { regMode_[r] = 0; continue; }
+        regMode_[r] = 1;
+        ++stats_.regionsSynthesized;
+        const double dc0 = t.dRing[c & Pmask_];
+        const double w0 = std::remainder(t.dRing[(c + 1) & Pmask_] - dc0, kTau);
+        regS_[r] = int(std::lround(w0 * N_ / kTau));
+        regDc0_[r] = dc0;
+    }
+    // Fit every region in one basis; returns the grain's amplitude-weighted
+    // error of the regions that miss the tolerance (0 = all within).
+    auto fitBasis = [&](int b) {
+        const Basis& B = bases_[b];
+        Plan& P = plan_[b];
+        double missing = 0.0;
+        for (size_t r = 0; r < nReg; ++r) {
+            if (regMode_[r] == 0) continue;
+            const Track& t = tracks_[fr.regions[r].track];
+            const int s = regS_[r];
+            const double dc0 = regDc0_[r];
+            auto dAt = [&](int i) { return t.dRing[(start + i) & Pmask_]; };
+            auto rhoAt = [&](int i) {
+                const double dd = std::remainder(dAt(i) - dc0, kTau);
+                const int64_t si = (int64_t(s) * int64_t(i)) & mask;
+                const double ph = dd - kTau * double(si) / N_;
+                return cd(std::cos(ph), std::sin(ph));
+            };
+            cd* cf = &P.coef[r * size_t(Mmax_)];
+            int mj = B.M;
+            const double relTol = cfg_.sharedTol * ampTot / std::max(regAmp_[r], 1e-300);
+            if (B.kind == SharedBasis::HopHermite) {
+                // node values and slopes of rho = e^{i psi}, psi' = d' - 2 pi s / N
+                const double ws = kTau * s / N_;
+                auto inc = [&](int i) { return std::remainder(dAt(i + 1) - dAt(i), kTau); };
+                const int K = N_ / H_;
+                for (int k = 0; k <= K; ++k) {
+                    const int i = k * H_;
+                    cd v; double slope;
+                    if (k == K) {
+                        const double dl = inc(N_ - 2);
+                        const double ph = std::remainder(dAt(N_ - 1) - dc0, kTau) + dl;   // e^{-i ws N} = 1
+                        v = cd(std::cos(ph), std::sin(ph));
+                        slope = dl - ws;
+                    } else {
+                        v = rhoAt(i);
+                        slope = (k == 0 ? inc(0) : 0.5 * (inc(i) + inc(i - 1))) - ws;
+                    }
+                    cf[2 * k] = v;
+                    cf[2 * k + 1] = cd(-slope * v.imag(), slope * v.real());   // i * slope * v
+                }
+            } else {
+                for (int k = 0; k < B.M; ++k) rhoN_[k] = rhoAt(B.nodeIdx[k]);
+                for (int a = 0; a < B.M; ++a) {
+                    cd v(0.0, 0.0);
+                    const double* row = &B.nodeInv[size_t(a) * B.M];
+                    for (int k = 0; k < B.M; ++k) v += row[k] * rhoN_[k];
+                    cf[a] = v;
+                }
+                // drop trailing terms whose total magnitude is below the tolerance
+                double tail = 0.0;
+                while (mj > 1 && tail + std::abs(cf[mj - 1]) <= 0.5 * relTol) { tail += std::abs(cf[mj - 1]); --mj; }
+            }
+            // verify between the nodes, weighted by the synthesis window
+            // (a Chebyshev series whose last three terms are negligible has
+            // converged; the check is skipped for it)
+            double err = 0.0;
+            bool converged = false;
+            if (B.kind == SharedBasis::Chebyshev && B.M >= 3)
+                converged = std::abs(cf[B.M - 1]) + std::abs(cf[B.M - 2]) + std::abs(cf[B.M - 3]) < 0.01 * relTol;
+            for (size_t q = 0; q < B.checkIdx.size() && !converged; ++q) {
+                const int i = B.checkIdx[q];
+                cd v(0.0, 0.0);
+                const double* T = &B.checkT[q * size_t(B.M)];
+                for (int a = 0; a < mj; ++a) v += T[a] * cf[a];
+                err = std::max(err, std::abs(v - rhoAt(i)) * win_[i]);
+            }
+            if (err > relTol) { mj = B.M; P.mode[r] = 2; missing += err * regAmp_[r]; }
+            else P.mode[r] = 1;
+            P.err[r] = err * regAmp_[r];
+            P.m[r] = mj;
+        }
+        return missing;
+    };
+    // Auto: the hop-grid spline first.  Only when the regions it misses
+    // together exceed the grain's error budget (sharedTol of the grain's
+    // amplitude; e.g. a command kink inside the grain) is the Chebyshev series
+    // also fitted, and the basis with the smaller missing error is kept.
+    int sel = 0;
+    {
+        double e0 = fitBasis(0);
+        if (e0 > cfg_.autoBudget * cfg_.sharedTol * ampTot && nBases_ > 1) {
+            const double e1 = fitBasis(1);
+            if (e1 < e0) sel = 1;
+        }
+    }
+    const Basis& Bs = bases_[sel];
+    Plan& Ps = plan_[sel];
+    if (Bs.kind == SharedBasis::HopHermite) ++stats_.grainsHermite; else ++stats_.grainsChebyshev;
+    for (size_t r = 0; r < nReg; ++r) if (regMode_[r] != 0) regMode_[r] = Ps.mode[r];
+    // absorb the centre phase into the coefficients (rho is relative to d(c))
+    for (size_t r = 0; r < nReg; ++r) {
+        if (regMode_[r] == 0) continue;
+        if (regMode_[r] == 2) Ps.m[r] = Bs.M;
+        const cd rot(std::cos(regDc0_[r]), std::sin(regDc0_[r]));
+        cd* cf = &Ps.coef[r * size_t(Mmax_)];
+        for (int a = 0; a < Ps.m[r]; ++a) cf[a] *= rot;
+    }
+    // Bound the work: at most maxFallback regions per grain take the exact
+    // path, those with the largest absolute fit error; the others keep their
+    // best fit in the shared path (counted as demoted).
+    int Mused = 1;
+    {
+        int nFb = 0;
+        for (size_t r = 0; r < nReg; ++r) if (regMode_[r] == 2) ++nFb;
+        if (nFb > cfg_.maxFallback) {
+            fbOrder_.clear();
+            for (size_t r = 0; r < nReg; ++r) if (regMode_[r] == 2) fbOrder_.push_back(int(r));
+            const int keep = std::max(0, cfg_.maxFallback);
+            std::nth_element(fbOrder_.begin(), fbOrder_.begin() + keep, fbOrder_.end(),
+                             [&](int a2, int b2) { return Ps.err[a2] > Ps.err[b2] || (Ps.err[a2] == Ps.err[b2] && a2 < b2); });
+            for (size_t i = size_t(keep); i < fbOrder_.size(); ++i) { regMode_[fbOrder_[i]] = 1; ++stats_.regionsDemoted; }
+        }
+        for (size_t r = 0; r < nReg; ++r) {
+            if (regMode_[r] == 1) { Mused = std::max(Mused, Ps.m[r]); ++stats_.regionsShared; }
+            else if (regMode_[r] == 2) ++stats_.regionsFallback;
+        }
+    }
+    stats_.chebTermsUsed += uint64_t(Mused);
+
+
+    // per-bin weights (taper x timbre gain), shared by every channel
+    for (size_t r = 0; r < nReg; ++r) {
+        if (regMode_[r] == 0) continue;
+        const Region& rg = fr.regions[r];
+        const double f = rg.hz;
+        const double dMax = (rMax - 1.0) * f, dMin = (rMin - 1.0) * f;
+        const double gain = std::exp(rg.gainLog);
+        for (int k = rg.k0; k <= rg.k1; ++k)
+            if (own[k] == rg.track) wgt_[k] = (k == 0 || k == half_ ? 1.0 : 2.0) * regionWeight(dMax, dMin, gain, k);
+    }
+
+    // ---- accumulate the shared spectra ---------------------------------------
+    for (int ch = 0; ch < nch; ++ch) {
+        const auto& X = fr.spec[ch];
+        auto& Zc = Z_[ch];
+        for (int a = 0; a < Mused; ++a) std::fill(Zc[a].begin(), Zc[a].end(), cd());
+        // identity group (unshifted, coefficient 1 on T_0)
+        if (own[0] < 0) Zc[0][0] += X[0];
+        if (own[half_] < 0) Zc[0][half_] += X[half_];
+        for (size_t r = 0; r < nReg; ++r) {
+            const Region& rg = fr.regions[r];
+            if (regMode_[r] == 0) {
+                for (int k = rg.k0; k <= rg.k1; ++k) if (own[k] == rg.track) Zc[0][k] += (k == 0 || k == half_ ? 1.0 : 2.0) * X[k];
+                continue;
+            }
+            if (regMode_[r] != 1) continue;
+            const int s = regS_[r], mj = Ps.m[r];
+            const cd* cf = &Ps.coef[r * size_t(Mmax_)];
+            for (int k = rg.k0; k <= rg.k1; ++k) {
+                if (own[k] != rg.track) continue;
+                const double wgt = wgt_[k];
+                if (wgt == 0.0) continue;
+                const cd G = wgt * X[k];
+                const int64_t dst = (int64_t(k) + s) & mask;
+                for (int a = 0; a < mj; ++a) Zc[a][dst] += cf[a] * G;
+            }
+        }
+    }
+
+    // ---- inverse transforms, two real outputs per complex transform -----------
+    for (int ch = 0; ch < nch; ++ch) std::fill(outAcc_[ch].begin(), outAcc_[ch].end(), 0.0);
+    const int items = nch * Mused;
+    for (int it = 0; it < items; it += 2) {
+        const int chA = it / Mused, mA = it % Mused;
+        const bool pair = it + 1 < items;
+        const int chB = pair ? (it + 1) / Mused : 0, mB = pair ? (it + 1) % Mused : 0;
+        const auto& ZA = Z_[chA][mA];
+        if (pair) {
+            const auto& ZB = Z_[chB][mB];
+            for (int k = 0; k < N_; ++k) {
+                const int nk = int((N_ - k) & mask);
+                const cd hA = 0.5 * (ZA[k] + std::conj(ZA[nk]));
+                const cd hB = 0.5 * (ZB[k] + std::conj(ZB[nk]));
+                fRe_[k] = float(hA.real() - hB.imag());
+                fIm_[k] = float(hA.imag() + hB.real());
+            }
+        } else {
+            for (int k = 0; k < N_; ++k) {
+                const int nk = int((N_ - k) & mask);
+                const cd hA = 0.5 * (ZA[k] + std::conj(ZA[nk]));
+                fRe_[k] = float(hA.real()); fIm_[k] = float(hA.imag());
+            }
+        }
+        fftf_.inverse(fRe_.data(), fIm_.data());
+        ++stats_.inverseFFTs;
+        const double* TA = Bs.Tw[mA].data();
+        const double* TB = pair ? Bs.Tw[mB].data() : nullptr;
+        {
+            double* o = outAcc_[chA].data();
+            for (int i = Bs.supLo[mA], hi = Bs.supHi[mA]; i < hi; ++i) o[i] += TA[i] * double(fRe_[i]);
+        }
+        if (pair) {
+            double* o = outAcc_[chB].data();
+            for (int i = Bs.supLo[mB], hi = Bs.supHi[mB]; i < hi; ++i) o[i] += TB[i] * double(fIm_[i]);
+        }
+    }
+    {
+        const int i0 = start < 0 ? int(-start) : 0;
+        for (int ch = 0; ch < nch; ++ch) {
+            const double* o = outAcc_[ch].data();
+            for (int i = i0; i < N_; ++i) addTo(ch, (start + i) & Rmask_, o[i]);
+        }
+    }
+
+    // ---- exact fallback for regions the series cannot represent --------------
+    for (size_t r = 0; r < nReg; ++r) {
+        if (regMode_[r] != 2) continue;
+        const Region& rg = fr.regions[r];
+        const Track& t = tracks_[rg.track];
+        // e^{i d(i)} by recurrence: p(i+1) = p(i) e^{i inc(i)}, where the
+        // per-sample increment changes slowly, so e^{i inc} is itself advanced
+        // by a second-order rotation; exact sin/cos every 64 samples and
+        // whenever the increment jumps (|error| ~ 1e-12).
+        {
+            cd p(1.0, 0.0), q(1.0, 0.0);
+            double incPrev = 0.0;
+            for (int i = 0; i < N_; ++i) {
+                const double d = t.dRing[(start + i) & Pmask_];
+                if ((i & 63) == 0) p = d == 0.0 ? cd(1.0, 0.0) : cd(std::cos(d), std::sin(d));
+                phas_[i] = p;
+                if (i + 1 == N_) break;
+                const double inc = std::remainder(t.dRing[(start + i + 1) & Pmask_] - d, kTau);
+                const double dl = inc - incPrev;
+                if (i == 0 || std::abs(dl) > 1e-4) q = cd(std::cos(inc), std::sin(inc));
+                else q *= cd(1.0 - 0.5 * dl * dl, dl - dl * dl * dl / 6.0);
+                incPrev = inc;
+                p *= q;
+            }
+        }
+        for (int ch = 0; ch < nch; ++ch) {
+            const auto& X = fr.spec[ch];
+            std::fill(grain_.begin(), grain_.end(), cd());
+            bool any = false;
+            for (int k = rg.k0; k <= rg.k1; ++k) {
+                if (own[k] != rg.track) continue;
+                const double wgt = wgt_[k];
+                if (wgt == 0.0) continue;
+                grain_[k] = wgt * X[k];
+                any = true;
+            }
+            if (!any) break;
+            for (int k = 0; k < N_; ++k) { fRe_[k] = float(grain_[k].real()); fIm_[k] = float(grain_[k].imag()); }
+            fftf_.inverse(fRe_.data(), fIm_.data());
+            ++stats_.inverseFFTs;
+            for (int i = 0; i < N_; ++i) {
+                const int64_t n = start + i;
+                if (n < 0) continue;
+                const double re = double(fRe_[i]) * phas_[i].real() - double(fIm_[i]) * phas_[i].imag();
+                addTo(ch, n & Rmask_, re * invN * win_[i]);
+            }
+        }
+    }
 }
 
 } // namespace glide
