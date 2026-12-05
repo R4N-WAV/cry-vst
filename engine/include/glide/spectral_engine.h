@@ -24,7 +24,6 @@
 namespace glide {
 
 enum class Kernel : uint8_t { SampleVarying = 0, FrameConstant = 1 };
-enum class SharedBasis : uint8_t { HopHermite = 0, Chebyshev = 1, Auto = 2 };
 
 struct EngineConfig {
     int fftSize = 2048;
@@ -82,19 +81,25 @@ struct EngineConfig {
 
     // Synthesis (v1.1.0).  Shared: every region's phase residual after an
     // integer-bin spectral translation, rho_j(i) = exp(i(d_j(i) - 2*pi*s_j*i/N)),
-    // is represented in a small basis over the grain (HopHermite: cubic
-    // Hermite spline with nodes on the hop grid, 2(N/H+1) functions;
-    // Chebyshev: a series of chebOrder terms, kept as a measured comparator).
-    // All regions then share one inverse transform per basis function and
-    // channel (paired two per complex transform).  A region whose fit,
-    // checked between the nodes and weighted by the synthesis window, misses
-    // sharedTol (relative to the grain's total amplitude) is synthesized by the
-    // exact per-region path, at most maxFallback regions per grain.
+    // is represented by a Chebyshev series, and all regions share one inverse
+    // transform per series term and channel (paired two per complex
+    // transform).  A grain whose pitch moves fast is split into Q = 2, 4 or 8
+    // equal pieces, each with its own integer translation and a shorter series
+    // (the residual chirp phase of a piece falls as 1/Q^2); Q is the smallest
+    // whose predicted residual chirp, pi*D/(4Q^2) for a drift of D bins over
+    // the grain at the highest significant region, is at most pieceTheta.
+    // A region whose fit, checked between the nodes and weighted by the
+    // synthesis window, misses sharedTol (relative to the grain's total
+    // amplitude) is synthesized by the exact per-region path, at most
+    // maxFallback regions per grain.
     // sharedSynthesis = false: the exact per-region path for every region.
     bool sharedSynthesis = true;
-    SharedBasis sharedBasis = SharedBasis::Chebyshev;
-    int chebOrder = 24;
-    double autoBudget = 1.0;          // Auto: try Chebyshev when the spline's missing error > autoBudget*sharedTol*grain
+    int chebOrder = 24;               // terms of a one-piece grain
+    int pieceOrder = 8;               // minimum terms per piece of a split grain: max(pieceOrder, chebOrder/Q)
+    int maxPieces = 8;                // 1, 2, 4 or 8
+    double pieceTheta = 2.0;          // rad
+    int forcePieces = 0;              // experiments: fixed Q (0 = by the rule above)
+    double stepSplitBins = 0.1;       // a command step moving the top region by more than this splits the grain there
     double sharedTol = 3e-4;
     int maxFallback = 6;              // exact-path regions per grain (bounds the worst case)
 
@@ -106,7 +111,8 @@ struct EngineConfig {
 struct EngineStats {
     uint64_t framesAnalyzed = 0, framesSynthesized = 0, identityFrames = 0;
     uint64_t regionsSynthesized = 0, peaksTotal = 0, birthsTotal = 0, onsets = 0;
-    uint64_t regionsShared = 0, regionsFallback = 0, regionsDemoted = 0, grainsHermite = 0, grainsChebyshev = 0, inverseFFTs = 0, forwardFFTs = 0, chebTermsUsed = 0;
+    uint64_t regionsShared = 0, regionsFallback = 0, regionsDemoted = 0, inverseFFTs = 0, forwardFFTs = 0, chebTermsUsed = 0, onsetGrains = 0, splitGrains = 0;
+    uint64_t grainsByPieces[4] = {0, 0, 0, 0};   // grains synthesized with Q = 1, 2, 4, 8
     int activeTracks = 0;
 };
 
@@ -192,6 +198,7 @@ private:
     std::vector<std::vector<double>> inRing_, accRing_;
     std::vector<double> rRing_, qRing_, phiRing_;
     std::vector<uint8_t> recRing_, wetRing_;
+    std::vector<float> recGain_;
     int P_ = 0; int64_t Pmask_ = 0;
 
     int64_t inCount_ = 0;
@@ -232,28 +239,39 @@ private:
     std::vector<uint8_t> tUsedScratch_;
 
     // shared synthesis
+    // A piecewise Chebyshev basis: pieces [pLo[q], pHi[q]) covering [lo, N),
+    // piece q with pM[q] terms; function pOff[q] + j is T_j on piece q (times
+    // window / N) and zero elsewhere.
+    static constexpr int kMaxPieces = 16;
     struct Basis {
-        SharedBasis kind = SharedBasis::HopHermite;
-        int M = 0;
-        std::vector<std::vector<double>> Tw;   // M x N: basis_m(i) * win_i / N
-        std::vector<int> supLo, supHi;         // support of each basis function in the grain
-        std::vector<int> checkIdx, nodeIdx;
-        std::vector<double> checkT, nodeInv;   // (#check) x M ; Chebyshev: M x M node inverse
+        int Q = 1, M = 0, lo = 0;
+        std::vector<int> pLo, pHi, pM, pOff, cOff;   // cOff: first check point of the piece
+        std::vector<std::vector<double>> Tw;   // M x N
+        std::vector<int> supLo, supHi;         // support of each function
+        std::vector<int> nodeIdx, checkIdx;    // sum pM ; sum (pM + 1)
+        std::vector<double> checkT, nodeInv;   // per piece (pM+1) x pM ; pM x pM, offsets cOff*?, see build
+        std::vector<size_t> tOff, iOff;        // offsets of a piece's checkT / nodeInv blocks
     };
     struct Plan { std::vector<cd> coef; std::vector<double> err; std::vector<int> m; std::vector<uint8_t> mode; };
-    void buildHermiteBasis(Basis& B);
-    void buildChebyshevBasis(Basis& B, int M);
+    static constexpr int kLevels = 4;        // Q = 1, 2, 4, 8
+    // bounds: nPieces + 1 increasing sample indices; each piece gets min(order, sqrt(half length)) terms
+    void buildPiecewiseBasis(Basis& B, const int* bounds, int nPieces, int order);
+    void buildEvenBasis(Basis& B, int Q, int order, int lo);
+    int piecesOrder(int Q) const;
     void synthesizeShared(int64_t m, Frame& fr, const std::vector<int>& own, bool allUnity, double rMin, double rMax);
-    Basis bases_[2];
-    Plan plan_[2];
-    int nBases_ = 0, Mmax_ = 0;
+    Basis bases_[kLevels];                   // static: Q equal pieces of the grain
+    Basis gBasis_;                           // per grain: onset from rest or a split at a command step
+    Plan plan_;
+    int nLevels_ = 0, Mmax_ = 0, MqMax_ = 0;
+    std::vector<double> gjV_;                // Gauss-Jordan scratch
+    std::vector<int> itemM_, musedQ_;
     std::vector<std::vector<std::vector<cd>>> Z_;  // [channel][m][N]
     FFTf fftf_;
     std::vector<float> fRe_, fIm_;
     std::vector<std::vector<double>> outAcc_;   // per channel, one grain
     std::vector<cd> rhoN_, phas_;
     std::vector<double> wgt_, regAmp_, regDc0_;
-    std::vector<int> regS_, fbOrder_;
+    std::vector<int> regS_, fbOrder_;      // regS_, regDc0_, plan_.m: [region * kMaxPieces + piece]
     std::vector<uint8_t> regMode_;           // 0 identity, 1 shared, 2 exact fallback
 
     EngineStats stats_{};

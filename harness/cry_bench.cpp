@@ -8,7 +8,7 @@
 // two builds can be compared sample by sample on identical input/commands.
 //
 //   cry_bench --in src.wav [--seconds 20] [--block 512] [--rate 48000]
-//             [--scenario first|hold3|toggle|sweep|jitter|zero|hold12]
+//             [--scenario first|hold3|toggle|sweep|scoop|jitter|zero|hold12]
 //             [--formant follow|hold] [--quality max|online] [--out out.wav]
 //             [--csv times.csv] [--repeat n]
 //
@@ -36,6 +36,10 @@ double scenarioPitch(const std::string& sc, double t) {
     if (sc == "hold12") return 12.0;
     if (sc == "toggle") return (int(std::floor(t)) % 2) ? 3.0 : 0.0;     // 0 <-> +3 every second
     if (sc == "jitter") return (int(std::floor(t * 10.0)) % 2) ? 0.01 : -0.01;
+    if (sc == "scoop") {                                                  // fast scoop: 0 -> +3 st in 100 ms, hold, back in 100 ms
+        const double ph = std::fmod(t, 1.0);
+        return ph < 0.1 ? 30.0 * ph : ph < 0.5 ? 3.0 : ph < 0.6 ? 3.0 - 30.0 * (ph - 0.5) : 0.0;
+    }
     if (sc == "sweep") {                                                  // continuous gesture across zero
         // triangle -3..+3 st, 4 s period (3 st/s), starts at 0 going up
         const double ph = std::fmod(t, 4.0) / 4.0;
@@ -100,16 +104,21 @@ int main(int argc, char** argv) {
     EngineStats st{};
     for (int r = 0; r < repeat; ++r) {
         GlideProcessor gp;
-        if (const char* e = std::getenv("CRY_CHEB")) {   // experiment: override the shared-synthesis series
+        // experiments: CRY_CHEB=0 exact path, n>0 one-piece order; CRY_Q fixed pieces; CRY_PO piece order;
+        // CRY_TH pieceTheta; CRY_TOL sharedTol; CRY_FB maxFallback; CRY_MAXQ maxPieces
+        const char* envs[] = {"CRY_CHEB", "CRY_Q", "CRY_PO", "CRY_TH", "CRY_TOL", "CRY_FB", "CRY_MAXQ"};
+        bool any = false;
+        for (const char* k : envs) any |= std::getenv(k) != nullptr;
+        if (any) {
             for (int qi = 0; qi < 2; ++qi) {
                 EngineConfig c = profileConfig(Quality(qi), F);
-                // CRY_CHEB=0: exact path; H: hop-grid Hermite (default); n>0: Chebyshev of order n
-                if (std::string(e) == "H") c.sharedBasis = SharedBasis::HopHermite;
-                else if (std::string(e) == "A") c.sharedBasis = SharedBasis::Auto;
-                else { c.chebOrder = std::atoi(e); c.sharedBasis = SharedBasis::Chebyshev; if (c.chebOrder <= 0) c.sharedSynthesis = false; }
+                if (const char* e = std::getenv("CRY_CHEB")) { c.chebOrder = std::atoi(e); if (c.chebOrder <= 0) c.sharedSynthesis = false; }
+                if (const char* t = std::getenv("CRY_Q")) c.forcePieces = std::atoi(t);
+                if (const char* t = std::getenv("CRY_PO")) c.pieceOrder = std::atoi(t);
+                if (const char* t = std::getenv("CRY_TH")) c.pieceTheta = std::atof(t);
                 if (const char* t = std::getenv("CRY_TOL")) c.sharedTol = std::atof(t);
                 if (const char* t = std::getenv("CRY_FB")) c.maxFallback = std::atoi(t);
-                if (const char* t = std::getenv("CRY_AB")) c.autoBudget = std::atof(t);
+                if (const char* t = std::getenv("CRY_MAXQ")) c.maxPieces = std::atoi(t);
                 gp.setProfileOverride(Quality(qi), c);
             }
         }
@@ -153,8 +162,9 @@ int main(int argc, char** argv) {
                 double(st.regionsSynthesized) / std::max(1.0, fs - double(st.identityFrames)),
                 double(st.peaksTotal) / double(std::max<uint64_t>(1, st.framesAnalyzed)),
                 [&] { double s = 0; for (double v : u) s += v; return s / std::max<size_t>(1, u.size()); }());
-    std::printf("  grains hermite=%llu chebyshev=%llu  shared=%llu fallback=%llu demoted=%llu inverseFFT/frame=%.1f forwardFFT/frame=%.1f chebTerms/frame=%.1f\n",
-                (unsigned long long)st.grainsHermite, (unsigned long long)st.grainsChebyshev, (unsigned long long)st.regionsShared, (unsigned long long)st.regionsFallback, (unsigned long long)st.regionsDemoted,
+    std::printf("  grains Q1/2/4/8=%llu/%llu/%llu/%llu onset=%llu split=%llu  shared=%llu fallback=%llu demoted=%llu inverseFFT/frame=%.1f forwardFFT/frame=%.1f chebTerms/frame=%.1f\n",
+                (unsigned long long)st.grainsByPieces[0], (unsigned long long)st.grainsByPieces[1], (unsigned long long)st.grainsByPieces[2],
+                (unsigned long long)st.grainsByPieces[3], (unsigned long long)st.onsetGrains, (unsigned long long)st.splitGrains, (unsigned long long)st.regionsShared, (unsigned long long)st.regionsFallback, (unsigned long long)st.regionsDemoted,
                 double(st.inverseFFTs) / fs, double(st.forwardFFTs) / std::max(1.0, double(st.framesAnalyzed)),
                 double(st.chebTermsUsed) / std::max(1.0, fs - double(st.identityFrames)));
     return 0;

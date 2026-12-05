@@ -6,6 +6,7 @@
 #include "glide/spectral_engine.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <complex>
 #include <cstdio>
 #include <functional>
@@ -363,7 +364,48 @@ static void testSharedSynthesis() {
     const double perGrain = double(st.inverseFFTs) / std::max(1.0, synth);
     std::printf("  inverse FFTs per synthesized grain %.1f (shared %llu, exact %llu, demoted %llu regions)\n", perGrain,
                 (unsigned long long)st.regionsShared, (unsigned long long)st.regionsFallback, (unsigned long long)st.regionsDemoted);
-    CHECK(perGrain <= 2.0 * (sh.fftSize / sh.hop + 1) + 2.0 * sh.maxFallback + 1.0, "too many transforms per grain: %.1f", perGrain);
+    // worst case per grain: every (piece, term) of the largest basis for both channels, paired two per
+    // transform, the onset transform per channel and maxFallback exact regions per channel
+    // (a grain split at a command step has one piece more)
+    const double worst = std::max(double(sh.chebOrder), (sh.maxPieces + 1.0) * std::max(sh.pieceOrder, sh.chebOrder / sh.maxPieces)) + 2.0 + 2.0 * sh.maxFallback;
+    CHECK(perGrain <= worst, "too many transforms per grain: %.1f (bound %.0f)", perGrain, worst);
+    CHECK(perGrain <= 0.25 * 2.0 * double(st.regionsSynthesized) / std::max(1.0, synth), "average transforms per grain %.1f not below a quarter of the exact path's", perGrain);
+}
+
+static void testOnsetCausality() {
+    // Before the command first moves, the shared path must reproduce the exact
+    // per-region path (the oracle) to rounding: a series fitted over a grain
+    // that contains the onset would otherwise put its fit error before it.
+    // (Both paths may differ from dry there: grains that contain the onset
+    // apply the band-edge taper for the coming shift, as v1.0.0 does.)
+    section("shared synthesis: before the first pitch command it equals the exact path");
+    const double F = 48000; const size_t len = 48000;
+    std::vector<double> x(len);
+    std::mt19937 rng(9); std::normal_distribution<double> g(0, 0.02);
+    for (size_t n = 0; n < len; ++n) {
+        double a = 0;
+        for (int h = 1; h <= 16; ++h) a += 0.25 / h * std::sin(2 * std::numbers::pi * 196.0 * h * n / F + h);
+        x[n] = a + g(rng);
+    }
+    EngineConfig sh;                                    // shipped defaults: shared synthesis
+    EngineConfig ex = sh; ex.sharedSynthesis = false;   // oracle
+    double worst = 0.0, after = 0.0, eAfter = 0.0, sAfter = 0.0;
+    for (int k = 0; k < 8; ++k) {
+        const size_t on = 20000 + size_t(k) * 263;   // onsets at different positions inside the grains
+        std::vector<double> p(len, 0.0);
+        for (size_t n = on; n < len; ++n) p[n] = k % 2 ? 0.01 : std::min(3.0, 30.0 * double(n - on) / F);
+        auto ys = renderEngine(sh, F, {x}, p);
+        auto ye = renderEngine(ex, F, {x}, p);
+        for (size_t n = 0; n <= on; ++n) worst = std::max(worst, std::abs(ys[0][n] - ye[0][n]));
+        for (size_t n = on + 1; n < len; ++n) {
+            const double d = ys[0][n] - ye[0][n];
+            after = std::max(after, std::abs(d)); eAfter += d * d; sAfter += ye[0][n] * ye[0][n];
+        }
+    }
+    std::printf("  max |shared - exact| up to the onset sample %.3g; after it: peak %.3g, rms %.1f dB rel. signal\n",
+                worst, after, 10 * std::log10(eAfter / sAfter));
+    // float transforms (fallback regions) leave ~1e-9; a series error would be ~1e-4
+    CHECK(worst < 1e-8, "shared path differs from the exact path before the command: %.3g", worst);
 }
 
 static void testReturnToZero() {
@@ -437,6 +479,7 @@ int main() {
     testHeldPitch();
     testStereo();
     testSharedSynthesis();
+    testOnsetCausality();
     testReturnToZero();
     testProcessorContract();
     std::printf("\n%d checks passed, %d failed\n", gPass, gFail);
