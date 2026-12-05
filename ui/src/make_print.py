@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Generate the Cry logo and the panel's printed layer (white silkscreen).
+"""Generate the Cry logo and the panel's printed (silkscreen) layer.
 
     python3 ui/src/make_print.py
 
 Outputs (ui/out/):
-  logo_cry.png          the logo alone, white on transparent, distressed
+  logo_cry.png          the logo alone, white on transparent, worn
   logo_cry_preview.png  the logo on black (for review)
-  print_mask.png        full-panel silkscreen mask (L, 255 = paint), PX px per logical px
-  print_bump.png        paint-thickness height map for the same layer
+  print_mask.png        full-panel silkscreen mask (L, 255 = ink), PX px per logical px
+  print_bump.png        ink-thickness height map for the same layer
+  panel_wear.png        paint wear/scratch map for the faceplate
 
-The letterforms are original: wide, low, angular glyphs with 45-degree chamfers,
-a stencil gap and one horizontal cut running through all three letters, then
-eroded with a procedural grunge mask.
+The letterforms are original: heavy, wide, low glyphs with blade cuts, a spike tail on the c,
+a hooked descender on the y and one thin slit through the word. Wear imitates an old silkscreen:
+faded patches, ink flaking off in chips, chipped edges and the odd crack, not a grunge texture.
 """
 import json
 import math
@@ -24,62 +25,49 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "out")
 PX = 4  # texture pixels per logical pixel
 L = json.load(open(os.path.join(HERE, "layout.json")))
-FONT_BOLD = "/usr/share/fonts/opentype/inter/InterDisplay-Bold.otf"
-FONT_XBOLD = "/usr/share/fonts/opentype/inter/InterDisplay-ExtraBold.otf"
+FONT = "/usr/share/fonts/opentype/inter/InterDisplay-Bold.otf"
 
 # ------------------------------------------------------------------ glyphs
-# Unit em: x-height 1.0, baseline y = 0, y up. Thin, wide, low letterforms with blade
-# terminals (angled cuts), a spike tail on the c and a hooked descender on the y.
-T = 0.17   # stroke
+# Unit em: x-height 1.0, baseline y = 0, y up.
+T = 0.27   # stroke
 
 
 def glyph_c():
-    w = 1.32
-    outer = [(0.2, 1), (w, 1), (w - 0.1, 1 - T), (T + 0.09, 1 - T), (T, 1 - T - 0.09), (T, T + 0.06),
-             (T + 0.06, T), (w - 0.06, T), (w + 0.04, 0), (-0.46, 0), (-0.02, 0.11), (0, 0.13), (0, 0.8)]
-    return w, [outer]
+    w = 1.36
+    return w, [[(0.24, 1), (w, 1), (w - 0.13, 1 - T), (T + 0.1, 1 - T), (T, 1 - T - 0.1), (T, T),
+                (w - 0.06, T), (w + 0.08, 0), (-0.52, 0), (-0.03, 0.13), (0, 0.16), (0, 0.76)]]
 
 
 def glyph_r():
-    w = 1.08
-    outer = [(0, 0), (0, 1), (w - 0.17, 1), (w, 0.83), (w, 0.58), (w - T, 0.64), (w - T, 0.76),
-             (w - T - 0.07, 1 - T), (T, 1 - T), (T, 0.12), (T - 0.05, 0)]
-    return w, [outer]
+    w = 1.12
+    return w, [[(0, 0), (0, 1), (w - 0.22, 1), (w, 0.78), (w, 0.56), (w - T, 0.63), (w - T, 0.68),
+                (w - T - 0.06, 1 - T), (T, 1 - T), (T, 0.12), (T - 0.07, 0)]]
 
 
 def glyph_y():
-    w = 1.3
-    outer = [(0, 1), (T, 1), (T, 0.53), (T + 0.06, 0.47), (w - T, 0.47), (w - T, 1), (w, 1), (w, -0.17),
-             (w - 0.19, -0.36), (-0.2, -0.36), (0.02, -0.36 + T), (w - T - 0.07, -0.36 + T), (w - T, -0.12),
-             (w - T, 0.3), (0.19, 0.3), (0, 0.49)]
-    return w, [outer]
+    w = 1.34
+    return w, [[(0, 1), (T, 1), (T, 0.57), (w - T, 0.57), (w - T, 1), (w, 1), (w, -0.15), (w - 0.22, -0.38),
+                (-0.24, -0.38), (0.02, -0.38 + T), (w - T - 0.07, -0.38 + T), (w - T, -0.2), (w - T, 0.3),
+                (0.21, 0.3), (0, 0.51)]]
 
 
-LOGO_GAP = 0.15
+GAP = 0.16
 
 
 def logo_polys():
-    """All ink polygons in em units, plus the cut polygons (ink removed)."""
     ink, x0 = [], 0.0
     for w, polys in (glyph_c(), glyph_r(), glyph_y()):
         ink += [[(x + x0, y) for x, y in poly] for poly in polys]
-        x0 += w + LOGO_GAP
-    total = x0 - LOGO_GAP
-    cuts = [
-        # one long hairline slit across the word, and a second shorter one lower down
-        [(-0.6, 0.655), (total + 0.2, 0.655), (total + 0.2, 0.63), (-0.6, 0.63)],
-        [(0.4, 0.215), (2.2, 0.215), (2.2, 0.2), (0.4, 0.2)],
-        # notch in the c stem and a slash through the y's right stem
-        [(-0.01, 0.43), (T + 0.01, 0.47), (T + 0.01, 0.43), (-0.01, 0.39)],
-    ]
-    xy = 1.32 + 1.08 + 2 * LOGO_GAP
-    cuts.append([(xy + 1.3 - T - 0.02, 0.1), (xy + 1.32, 0.16), (xy + 1.32, 0.13), (xy + 1.3 - T - 0.02, 0.07)])
-    return ink, cuts, total
+        x0 += w + GAP
+    total = x0 - GAP
+    cuts = [[(-0.7, 0.655), (total + 0.2, 0.655), (total + 0.2, 0.625), (-0.7, 0.625)],   # slit
+            [(-0.01, 0.42), (T + 0.01, 0.48), (T + 0.01, 0.43), (-0.01, 0.37)]]              # c notch
+    return ink, cuts
 
 
-def draw_logo(height_px, distress=True, seed=7):
-    """L image (255 = ink) of the word at x-height height_px, and the pixel of em point (0, 1)."""
-    ink, cuts, total = logo_polys()
+def draw_logo(height_px, wear=True, seed=7):
+    """(L image, origin) of the word at x-height height_px; origin = pixel of em point (0, 1)."""
+    ink, cuts = logo_polys()
     xs = [x for poly in ink for x, _ in poly]
     ys = [y for poly in ink for _, y in poly]
     pad = 0.08
@@ -98,8 +86,8 @@ def draw_logo(height_px, distress=True, seed=7):
         d.polygon([tr(p) for p in poly], fill=0)
     img = img.resize((W, H), Image.LANCZOS)
     a = np.asarray(img).astype(np.float32) / 255.0
-    if distress:
-        a = scratchy(a, seed=seed, scale=height_px / 56.0)
+    if wear:
+        a = print_wear(a, seed=seed, scale=height_px / 40.0, amount=0.6)
     origin = (int(round(-x_min * height_px)), int(round((y_max - 1) * height_px)))
     return Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8)), origin
 
@@ -122,74 +110,51 @@ def fbm(shape, cell, rng, octaves=4):
     return acc / tot
 
 
-def grunge(shape, seed=1, strength=1.0, scale=1.0):
-    """Wear mask in [0,1]: mostly solid ink with chipped-out flecks, pits and a few hairline scratches."""
-    rng = np.random.default_rng(seed)
-    h, w = shape
-    m = np.ones(shape, np.float32)
-    # chips: thresholded fine noise, gated by a coarse field so wear clusters in patches
-    patch = fbm(shape, 80 * scale, rng)
-    chips = fbm(shape, 6 * scale, rng, octaves=3)
-    thr = 0.30 + 0.25 * np.clip((patch - 0.45) * 3, 0, 1) * strength
-    m *= np.clip((chips - (1 - thr)) * -12 + 1, 0, 1)
-    # pits and speckle
-    pits = value_noise(shape, 2.0 * scale, rng)
-    m *= np.where(pits > 1 - 0.04 * strength, 0.0, 1.0)
-    speck = rng.random(shape)
-    m *= np.where(speck > 1 - 0.02 * strength, 0.0, 1.0)
-    # slight ink-density variation
-    m *= 0.9 + 0.1 * fbm(shape, 30 * scale, rng)
-    sc = Image.new("L", (w, h), 255)
-    d = ImageDraw.Draw(sc)
-    for _ in range(int(6 * strength)):
-        x, y = rng.uniform(0, w), rng.uniform(0, h)
-        ang = rng.normal(-0.15, 0.3)
-        ln = rng.uniform(0.04, 0.18) * w
-        d.line([(x, y), (x + ln * math.cos(ang), y + ln * math.sin(ang))], fill=0, width=max(1, int(0.8 * scale)))
-    m *= np.asarray(sc, np.float32) / 255.0
-    return np.clip(m, 0, 1)
+def norm01(x):
+    lo, hi = np.percentile(x, 1), np.percentile(x, 99)
+    return np.clip((x - lo) / (hi - lo + 1e-9), 0, 1)
 
 
-def scratchy(a, seed=7, scale=1.0):
-    """Distressed-print look: rough eroded edges, dense fine speckle, short horizontal scratches."""
+def print_wear(a, seed=1, scale=1.0, amount=1.0):
+    """Old silkscreen: ink faded in patches, flaked off in sharp-edged chips, chipped along edges,
+    with a few hairline cracks. `scale` ~ texture px per logical px; `amount` 0..1."""
     rng = np.random.default_rng(seed)
     h, w = a.shape
-    # rough edges: blur, then threshold against noise
+    # where the print has been handled most (broad zones)
+    zone = norm01(fbm(a.shape, 60 * scale, rng, 3))
+    # 1. fading: ink thinned in broad patches (still visible, just weaker)
+    fade = 1.0 - amount * 0.38 * np.clip((zone - 0.45) * 2.2, 0, 1) - 0.08 * norm01(fbm(a.shape, 9 * scale, rng, 2))
+    # 2. flakes: sharp-edged chips of missing ink, more of them in the worn zones
+    flake_n = norm01(fbm(a.shape, 4.0 * scale, rng, 3))
+    thr = 1.0 - amount * (0.02 + 0.30 * np.clip((zone - 0.5) * 2.0, 0, 1))
+    flakes = (flake_n < thr).astype(np.float32)
+    # 3. chipped edges: near glyph edges, bite small pieces out
     blur = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).filter(
-        ImageFilter.GaussianBlur(0.9 * scale)), np.float32) / 255.0
-    n = fbm(a.shape, 2.5 * scale, rng, octaves=3)
-    edge = np.clip((blur - 0.5 + (n - 0.5) * 0.7) * 24 + 0.5, 0, 1)
-    out = np.minimum(a, edge)
-    # speckle at two sizes, denser in patches
-    patch = fbm(a.shape, 40 * scale, rng)
-    dens = 0.015 + 0.10 * np.clip((patch - 0.5) * 3, 0, 1)
-    out *= (value_noise(a.shape, 1.2 * scale, rng) > dens).astype(np.float32)
-    out *= (value_noise(a.shape, 0.6 * scale, rng) > dens * 0.7).astype(np.float32)
-    # short horizontal scratches
-    sc = Image.new("L", (w, h), 255)
-    d = ImageDraw.Draw(sc)
-    for _ in range(int(45 * (w * h) / (1500 * 500))):
-        x, y = rng.uniform(-50, w), rng.uniform(0, h)
-        ln = rng.uniform(6, 60) * scale
-        dy = rng.normal(0, 0.03) * ln
-        d.line([(x, y), (x + ln, y + dy)], fill=0, width=max(1, int(rng.uniform(0.4, 1.0) * scale)))
-    out *= np.asarray(sc, np.float32) / 255.0
+        ImageFilter.GaussianBlur(1.2 * scale)), np.float32) / 255.0
+    edge = (blur > 0.15) & (blur < 0.85)
+    chip_n = norm01(value_noise(a.shape, 1.6 * scale, rng))
+    chips = np.where(edge & (chip_n > 1 - 0.18 * amount), 0.0, 1.0)
+    # 4. a few hairline cracks
+    cr = Image.new("L", (w, h), 255)
+    d = ImageDraw.Draw(cr)
+    for _ in range(int(3 + 4 * amount * (w * h) / (900 * 250))):
+        x, y = rng.uniform(0, w), rng.uniform(0, h)
+        pts = [(x, y)]
+        ang = rng.uniform(0, math.pi)
+        for _ in range(int(rng.integers(4, 10))):
+            ang += rng.normal(0, 0.6)
+            step = rng.uniform(2, 6) * scale
+            x, y = x + step * math.cos(ang), y + step * math.sin(ang)
+            pts.append((x, y))
+        d.line(pts, fill=0, width=max(1, int(0.5 * scale)))
+    out = a * fade * flakes * chips * (np.asarray(cr, np.float32) / 255.0)
     return np.clip(out, 0, 1)
 
 
 # ------------------------------------------------------------------ panel print
-def text(d, xy, s, size, font=FONT_BOLD, anchor="mm", spacing=0.0):
-    f = ImageFont.truetype(font, int(size * PX))
-    if spacing:
-        # manual letter spacing
-        widths = [f.getlength(ch) for ch in s]
-        tw = sum(widths) + spacing * PX * (len(s) - 1)
-        x = xy[0] * PX - (tw / 2 if anchor[0] == "m" else 0)
-        for ch, wd in zip(s, widths):
-            d.text((x, xy[1] * PX), ch, font=f, fill=255, anchor="l" + anchor[1])
-            x += wd + spacing * PX
-    else:
-        d.text((xy[0] * PX, xy[1] * PX), s, font=f, fill=255, anchor=anchor)
+def text(d, xy, s, size, anchor="mm"):
+    f = ImageFont.truetype(FONT, int(size * PX))
+    d.text((xy[0] * PX, xy[1] * PX), s, font=f, fill=255, anchor=anchor)
 
 
 def make_print():
@@ -197,86 +162,79 @@ def make_print():
     W, H = P["w"] * PX, P["h"] * PX
     img = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(img)
-    # logo
-    lg = L["logo"]
-    logo, org = draw_logo(lg["h"] * PX, distress=True, seed=11)
-    logo_layer = Image.new("L", img.size, 0)
-    logo_layer.paste(logo, (lg["x"] * PX - org[0], lg["y"] * PX - org[1]))
-    s = L["subtitle"]
-    text(d, (s["x"], s["y"]), s["text"], 10.5, anchor="lm", spacing=2.2)
-    # pitch scale
     k = L["pitch"]
     cx, cy = k["cx"] * PX, k["cy"] * PX
-    n = 2 * k["range_st"]
+    n = 2 * k["range_st"] // k["tick_step_st"]
     for i in range(n + 1):
-        ang = math.radians(-k["sweep_deg"] / 2 + k["sweep_deg"] * i / n)
-        major = (i - k["range_st"]) % 6 == 0
-        r0 = (k["tick_r0"] - (4 if major else 0)) * PX
-        r1 = (k["tick_r1"] + (3 if major else 0)) * PX
-        wdt = (3.2 if major else 2.0) * PX
+        v = -k["range_st"] + i * k["tick_step_st"]
+        ang = math.radians(v / k["range_st"] * k["sweep_deg"] / 2)
+        labelled = v % 6 == 0
+        even = v % 2 == 0
+        r0 = k["tick_r0"] * PX
+        r1 = (k["tick_r1"] - (0 if even else 4) + (5 if labelled and abs(v) == 6 else 0)) * PX
         p0 = (cx + r0 * math.sin(ang), cy - r0 * math.cos(ang))
         p1 = (cx + r1 * math.sin(ang), cy - r1 * math.cos(ang))
-        d.line([p0, p1], fill=255, width=int(wdt))
-        if major:
-            v = i - k["range_st"]
-            lab = "0" if v == 0 else ("%+d" % v)
-            rl = k["label_r"]
-            text(d, (k["cx"] + rl * math.sin(ang), k["cy"] - rl * math.cos(ang)), lab, 17)
-    text(d, (k["cx"], k["cy"] + 132), k["label"], 21, spacing=3.0)
-    text(d, (k["cx"], k["cy"] + 152), "SEMITONES", 9.5, spacing=2.0)
-    # in/out
+        d.line([p0, p1], fill=255, width=int((2.6 if even else 2.0) * PX))
+        if labelled:
+            lab = "0" if v == 0 else ("%+d" % v).replace("-", "−")
+            rl = k["label_r"] + (6 if abs(v) == 6 else 0)
+            text(d, (k["cx"] + rl * math.sin(ang), k["cy"] - rl * math.cos(ang)), lab, 15)
+    text(d, tuple(k["label_xy"]), k["label"], 17, anchor="lm")
+    text(d, (k["label_xy"][0], k["label_xy"][1] + 17), "SEMITONES", 9, anchor="lm")
     b = L["button_inout"]
-    text(d, ((b["cx"] + L["led_inout"]["cx"]) / 2, b["cy"] + 50), b["label"], 15, spacing=1.2)
-    # switch
+    text(d, tuple(b["label_xy"]), b["label"], 14)
     sw = L["switch"]
-    text(d, (sw["cx"], sw["cy"] - 74), sw["title"], 17, spacing=2.4)
-    text(d, (sw["cx"] - 70, sw["cy"]), sw["left"], 15, spacing=1.2)
-    text(d, (sw["cx"] + 72, sw["cy"]), sw["right"], 15, spacing=1.2)
+    text(d, tuple(sw["title_xy"]), sw["title"], 15)
+    text(d, tuple(sw["top_xy"]), sw["top"], 13, anchor="lm")
+    text(d, tuple(sw["bottom_xy"]), sw["bottom"], 13, anchor="lm")
     a = np.asarray(img).astype(np.float32) / 255.0
-    # printing is imperfect: slight wear everywhere, heavier wear on the logo region
-    wear = grunge(a.shape, seed=3, strength=0.12, scale=PX / 2)
-    a = np.maximum(a * wear, np.asarray(logo_layer, np.float32) / 255.0)
+    a = print_wear(a, seed=3, scale=PX, amount=0.32)
+    lg = L["logo"]
+    logo, org = draw_logo(lg["h"] * PX, wear=True, seed=11)
+    layer = Image.new("L", img.size, 0)
+    layer.paste(logo, (lg["x"] * PX - org[0], lg["y"] * PX - org[1]))
+    a = np.maximum(a, np.asarray(layer, np.float32) / 255.0)
     mask = Image.fromarray(np.clip(a * 255, 0, 255).astype(np.uint8))
     mask.save(os.path.join(OUT, "print_mask.png"))
-    bump = mask.filter(ImageFilter.GaussianBlur(PX * 0.35))
-    bump.save(os.path.join(OUT, "print_bump.png"))
-    return mask
+    mask.filter(ImageFilter.GaussianBlur(PX * 0.3)).save(os.path.join(OUT, "print_bump.png"))
 
 
 def make_wear(seed=5):
-    """Paint-wear map for the panel (L, 0..255): soft lighter blotches where the paint is thin,
-    plus fine hairline scratches and scuffs. Used by the Blender material for colour and roughness."""
+    """Paint wear map (L): thin-paint blotches, fine hairline scratches, screwdriver scuffs at the screws,
+    and a little edge wear."""
     P = L["panel"]
-    S = 2  # px per logical px is enough for this layer
+    S = 4
     W, H = P["w"] * S, P["h"] * S
     rng = np.random.default_rng(seed)
-    blot = fbm((H, W), 70 * S, rng, octaves=5)
-    m = np.clip((blot - 0.52) * 3.0, 0, 1) ** 1.5 * 0.55
-    fine = fbm((H, W), 8 * S, rng, octaves=3)
-    m += np.clip((fine - 0.62) * 4, 0, 1) * 0.25
+    m = np.clip((norm01(fbm((H, W), 90 * S, rng, 5)) - 0.6) * 2.0, 0, 1) ** 1.4 * 0.35
     sc = Image.new("L", (W, H), 0)
     d = ImageDraw.Draw(sc)
-    for _ in range(260):
+    for _ in range(170):
         x, y = rng.uniform(0, W), rng.uniform(0, H)
-        ang = rng.uniform(0, math.pi) if rng.random() < 0.5 else rng.normal(0, 0.25)
-        ln = rng.uniform(4, 60) * S
-        d.line([(x, y), (x + ln * math.cos(ang), y + ln * math.sin(ang))], fill=int(rng.uniform(60, 200)), width=1)
-    # scuffs near the screws and edges (handling wear)
+        ang = rng.uniform(0, math.pi)
+        ln = rng.uniform(3, 30) * S
+        d.line([(x, y), (x + ln * math.cos(ang), y + ln * math.sin(ang))], fill=int(rng.uniform(50, 170)), width=1)
+    r = L["screw_r"]
     for (sx, sy) in L["screws"]:
-        for _ in range(12):
+        for _ in range(10):
             a0 = rng.uniform(0, 2 * math.pi)
-            r0 = rng.uniform(13, 20) * S
+            r0 = rng.uniform(r + 1, r + 6) * S
             x, y = sx * S + r0 * math.cos(a0), sy * S + r0 * math.sin(a0)
-            d.line([(x, y), (x + rng.normal(0, 6) * S, y + rng.normal(0, 6) * S)], fill=150, width=1)
-    m += np.asarray(sc.filter(ImageFilter.GaussianBlur(0.4)), np.float32) / 255.0 * 0.7
+            t = a0 + math.pi / 2 + rng.normal(0, 0.3)
+            ln = rng.uniform(2, 6) * S
+            d.line([(x, y), (x + ln * math.cos(t), y + ln * math.sin(t))], fill=190, width=2)
+    m += np.asarray(sc, np.float32) / 255.0 * 0.8
+    yy, xx = np.mgrid[0:H, 0:W]
+    de = np.minimum(np.minimum(xx, W - 1 - xx), np.minimum(yy, H - 1 - yy)) / S
+    edge_n = norm01(fbm((H, W), 3 * S, rng, 2))
+    m += ((de < 1.3) & (edge_n > 0.78)).astype(np.float32) * 0.5
     Image.fromarray(np.clip(m * 255, 0, 255).astype(np.uint8)).save(os.path.join(OUT, "panel_wear.png"))
 
 
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    logo, _ = draw_logo(300)
-    logo_rgba = Image.merge("RGBA", [Image.new("L", logo.size, 255)] * 3 + [logo])
-    logo_rgba.save(os.path.join(OUT, "logo_cry.png"))
+    logo, _ = draw_logo(240, wear=True, seed=11)
+    Image.merge("RGBA", [Image.new("L", logo.size, 255)] * 3 + [logo]).save(os.path.join(OUT, "logo_cry.png"))
     bg = Image.new("RGB", logo.size, (0, 0, 0))
     bg.paste((255, 255, 255), (0, 0), logo)
     bg.save(os.path.join(OUT, "logo_cry_preview.png"))

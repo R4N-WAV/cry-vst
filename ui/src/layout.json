@@ -1,71 +1,119 @@
 {
- "_doc": "Cry panel layout in logical pixels (origin top-left). Shared by the print generator, the Blender scene and the plug-in editor.",
+ "_doc": "Cry panel layout in logical pixels (origin top-left). Shared by the print generator, the Blender scene and the plug-in editor. Proportions follow a small piece of hardware: about 1 logical px = 0.25 mm.",
  "panel": {
-  "w": 900,
-  "h": 340,
-  "corner": 14,
+  "w": 880,
+  "h": 230,
+  "corner": 5,
   "color_srgb": [
-   122,
-   49,
-   196
+   100,
+   33,
+   195
+  ]
+ },
+ "colors": {
+  "blue-violet": [
+   60,
+   33,
+   195
+  ],
+  "violet": [
+   100,
+   33,
+   195
+  ],
+  "purple": [
+   141,
+   33,
+   195
+  ],
+  "plum": [
+   181,
+   33,
+   195
+  ],
+  "maag-blue-reference": [
+   33,
+   138,
+   195
   ]
  },
  "logo": {
-  "x": 64,
-  "y": 28,
-  "h": 58
- },
- "subtitle": {
-  "x": 40,
-  "y": 128,
-  "text": "INSTRUMENT PITCH BEND"
+  "x": 46,
+  "y": 30,
+  "h": 36
  },
  "screws": [
   [
-   30,
-   170
+   28,
+   115
   ],
   [
-   870,
-   170
+   852,
+   115
   ],
   [
-   330,
-   268
+   250,
+   182
   ],
   [
-   612,
-   74
+   566,
+   182
+  ],
+  [
+   806,
+   44
   ]
  ],
+ "screw_r": 15,
  "pitch": {
-  "cx": 470,
-  "cy": 178,
-  "skirt_r": 76,
-  "cap_r": 60,
-  "tick_r0": 88,
-  "tick_r1": 98,
-  "label_r": 117,
+  "cx": 400,
+  "cy": 110,
+  "skirt_r": 40,
+  "cap_r": 30,
+  "tick_r0": 45,
+  "tick_r1": 56,
+  "label_r": 69,
   "sweep_deg": 300,
   "range_st": 12,
-  "label": "PITCH"
+  "tick_step_st": 1,
+  "label": "PITCH",
+  "label_xy": [
+   478,
+   40
+  ]
  },
  "led_inout": {
-  "cx": 66,
-  "cy": 246,
-  "r": 7
+  "cx": 62,
+  "cy": 166,
+  "r": 5
  },
  "button_inout": {
-  "cx": 140,
-  "cy": 246,
-  "r": 26,
-  "label": "IN/OUT"
+  "cx": 120,
+  "cy": 166,
+  "r": 17,
+  "label": "IN/OUT",
+  "label_xy": [
+   66,
+   204
+  ]
  },
  "switch": {
-  "cx": 762,
-  "cy": 190,
-  "title": "CHARACTER",
-  "left": "KEEP",
-  "right": "SHIFT"
+  "cx": 680,
+  "cy": 112,
+  "title": "FORMANT",
+  "title_xy": [
+   680,
+   34
+  ],
+  "top": "HOLD",
+  "bottom": "FOLLOW",
+  "top_xy": [
+   704,
+   82
+  ],
+  "bottom_xy": [
+   704,
+   146
+  ]
  }
 }
