@@ -226,6 +226,11 @@ def mat_panel(pal):
     rough = nt.mixf(stain, rough, 0.55)
     rough = nt.mixf(wear, rough, 0.25)
     rough = nt.mixf(ink, rough, 0.5)
+    # as seen in reflections on chrome/nickel parts the paint reads less saturated (keeps metal from turning blue)
+    lp = nt.n("ShaderNodeLightPath")
+    bw = nt.n("ShaderNodeRGBToBW")
+    nt.l(col, bw.inputs[0])
+    col = nt.mix(nt.math("MULTIPLY", lp.outputs["Is Glossy Ray"], 0.7), col, nt.gray(bw.outputs[0]))
     nt.set(**{"Base Color": col, "Roughness": rough, "Coat Weight": 0.35, "Coat Roughness": 0.14})
     n1 = nt.bump(nt.noise(900.0, 3.0), 0.05, 0.0002)
     n2 = nt.bump(nt.image("print_bump.png"), 0.45, 0.00005, n1)
@@ -350,12 +355,12 @@ def mat_skirt(pal, rc):
 def mat_metal(pal):
     """Nickel-plated toggle hardware: satin, slightly tarnished, scuffed."""
     nt = NT("metal")
-    nickel = (0.56, 0.54, 0.51, 1.0)   # neutral, slightly warm: the plate's blue comes only from reflection
-    tarn = nt.maprange(nt.noise(60.0, 4.0), 0.45, 0.7, 0.0, 0.35)
-    col = nt.mix(tarn, nickel, (0.36, 0.33, 0.29, 1.0))
-    r = nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.4, 0.5)
-    col, r, n = weather(nt, col, r, pal, metal=True, amount=0.8)
-    nt.set(**{"Base Color": col, "Metallic": 0.55, "Roughness": r, "Normal": n})
+    nickel = (0.74, 0.72, 0.68, 1.0)   # neutral, slightly warm nickel
+    tarn = nt.maprange(nt.noise(60.0, 4.0), 0.45, 0.7, 0.0, 0.3)
+    col = nt.mix(tarn, nickel, (0.48, 0.45, 0.40, 1.0))
+    r = nt.maprange(nt.noise(200.0), 0.3, 0.7, 0.15, 0.24)
+    col, r, n = weather(nt, col, r, pal, metal=True, amount=0.6)
+    nt.set(**{"Base Color": col, "Metallic": 1.0, "Roughness": r, "Anisotropic": 0.35, "Normal": n})
     return nt.m
 
 
