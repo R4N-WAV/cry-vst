@@ -66,7 +66,7 @@ def palette(name):
     return {
         "plate": c(l, s),
         "plate_worn": c(min(0.8, l + 0.2), s * 0.7),
-        "ink": c(0.89, 0.16),          # cool off-white silkscreen
+        "ink": c(0.84, 0.14),          # cool off-white silkscreen
         "pointer": c(0.72, 0.07),      # light grey pointer paint
         "cap": c(0.075, 0.13),         # blue-black, textured
         "skirt": c(0.2, 0.16),         # slate
@@ -205,6 +205,12 @@ def mat_panel(pal):
     col = pal["plate"]
     # very low-amplitude tone variation (paint thickness), no clouds
     col = nt.mix(1.0, col, nt.gray(nt.maprange(nt.noise(40.0, 2.0), 0.35, 0.65, 0.97, 1.03)), "MULTIPLY")
+    # silkscreen print, laid down on the paint BEFORE ageing: it gets the same grain, stains, grime,
+    # dust and wear as the plate. Slightly translucent ink, uneven thickness.
+    ink = nt.image("print_mask.png")
+    ink_cov = nt.maprange(nt.noise(180.0, 3.0), 0.3, 0.7, 0.8, 0.95)
+    ink_col = nt.mix(0.1, pal["ink"], pal["plate"])
+    col = nt.mix(nt.math("MULTIPLY", ink, ink_cov), col, ink_col)
     # fine powder-coat grain
     col, grain = grainy(nt, col, 700.0, 0.16)
     # faint water stains and smudges (slightly darker)
@@ -220,12 +226,10 @@ def mat_panel(pal):
     wear = nt.image("panel_wear.png")
     col = nt.mix(nt.maprange(wear, 0, 1, 0, 0.8), col, pal["plate_worn"])
     col = dust(nt, col, pal["dust"], 1.0)
-    ink = nt.image("print_mask.png")
-    col = nt.mix(ink, col, pal["ink"])
     rough = nt.maprange(grain, 0.3, 0.7, 0.36, 0.46)
     rough = nt.mixf(stain, rough, 0.55)
     rough = nt.mixf(wear, rough, 0.25)
-    rough = nt.mixf(ink, rough, 0.5)
+    rough = nt.mixf(ink, rough, 0.46)
     # as seen in reflections on chrome/nickel parts the paint reads less saturated (keeps metal from turning blue)
     lp = nt.n("ShaderNodeLightPath")
     bw = nt.n("ShaderNodeRGBToBW")
@@ -280,13 +284,33 @@ def weather(nt, col, rough, pal, metal=False, amount=1.0):
     return col, rough, n
 
 
-def mat_oxide(name, col, pal, rough=0.42):
-    """Black-oxide screw metal: satin, dusty, scuffed."""
+def mat_oxide(name, col, pal, rough=0.3):
+    """Black-oxide steel screw head: real metal, satin-oily sheen, concentric lathe marks on the dome,
+    bright steel where the driver scraped the recess edges, a few nicks."""
     nt = NT(name)
-    c = dust(nt, col, pal["dust"], 1.0)
-    r = nt.maprange(nt.noise(260.0, 3.0), 0.3, 0.7, rough - 0.08, rough + 0.08)
-    c, r, n = weather(nt, c, r, pal, metal=True, amount=0.35)
-    nt.set(**{"Base Color": c, "Metallic": 0.7, "Roughness": r, "Normal": n})
+    # lathe rings around the screw axis (object origin = screw centre)
+    w = nt.n("ShaderNodeTexWave", Scale=420.0, Distortion=0.6, Detail=2.0)
+    w.wave_type = "RINGS"
+    nt.l(nt.tc.outputs["Object"], w.inputs["Vector"])
+    rings = w.outputs["Fac"]
+    blotch = nt.noise(90.0, 4.0)
+    r = nt.maprange(blotch, 0.3, 0.7, rough - 0.1, rough + 0.12)
+    r = nt.math("ADD", r, nt.maprange(rings, 0, 1, -0.04, 0.04))
+    c = nt.mix(nt.maprange(blotch, 0.4, 0.7, 0.0, 0.5), col, tuple(v * 1.8 for v in col[:3]) + (1.0,))
+    c = dust(nt, c, pal["dust"], 0.6)
+    c, r, n = weather(nt, c, r, pal, metal=True, amount=0.3)
+    n = nt.bump(rings, 0.08, 0.00002, n)
+    # the cross recess is a dark, dirty pocket (oil + grime), not a mirror
+    # depth below the dome surface: dome z(r) = -0.9 + 4*sqrt(1 - (r/R)^2) mm
+    R = L["screw_r"] * MM
+    q = nt.math("DIVIDE", radius_of(nt), R)
+    zd = nt.math("ADD", -0.9 * MM, nt.math("MULTIPLY", 4.0 * MM,
+                 nt.math("SQRT", nt.math("MAXIMUM", 0.0, nt.math("SUBTRACT", 1.0, nt.math("MULTIPLY", q, q))))))
+    depth = nt.math("SUBTRACT", zd, nt.sep("Object").outputs[2])
+    pocket = nt.maprange(depth, 0.15 * MM, 0.6 * MM, 0.0, 1.0)
+    c = nt.mix(pocket, c, (0.012, 0.012, 0.013, 1.0))
+    r = nt.mixf(pocket, r, 0.7)
+    nt.set(**{"Base Color": c, "Metallic": 1.0, "Roughness": r, "Anisotropic": 0.2, "Normal": n})
     return nt.m
 
 
@@ -490,7 +514,7 @@ def build_panel(pal):
 
 
 def build_screw(x, y, rot, pal):
-    m = bpy.data.materials.get("screw") or mat_oxide("screw", pal["screw"], pal, 0.45)
+    m = bpy.data.materials.get("screw") or mat_oxide("screw", (0.085, 0.09, 0.105, 1.0), pal, 0.26)
     R = L["screw_r"]
     prof = [(0, -2.2), (R, -2.2)] + [(R * math.cos(a), -0.9 + 4.0 * math.sin(a))
                                     for a in [i / 16 * math.pi / 2 for i in range(16)]] + [(0, 3.1)]
