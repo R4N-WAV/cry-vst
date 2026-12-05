@@ -280,7 +280,7 @@ def mat_oxide(name, col, pal, rough=0.42):
     nt = NT(name)
     c = dust(nt, col, pal["dust"], 1.0)
     r = nt.maprange(nt.noise(260.0, 3.0), 0.3, 0.7, rough - 0.08, rough + 0.08)
-    c, r, n = weather(nt, c, r, pal, metal=True, amount=1.0)
+    c, r, n = weather(nt, c, r, pal, metal=True, amount=0.35)
     nt.set(**{"Base Color": c, "Metallic": 0.7, "Roughness": r, "Normal": n})
     return nt.m
 
@@ -596,7 +596,8 @@ def build_switch(hold, pal):
     s = L["switch"]
     ch = mat_metal(pal)
     loc = P(s["cx"], s["cy"])
-    lathe("sw_washer", [(4.2, 0.0), (11.0, 0.0), (11.3, 0.5), (11.0, 0.9), (4.2, 0.9)], ch, 96, loc)
+    K = 1.3   # overall hardware size
+    wash = lathe("sw_washer", [(4.2, 0.0), (11.0, 0.0), (11.3, 0.5), (11.0, 0.9), (4.2, 0.9)], ch, 96, loc)
     nut = prism("sw_nut", [(8.6 * math.cos(math.pi / 6 + i * math.pi / 3), 8.6 * math.sin(math.pi / 6 + i * math.pi / 3))
                            for i in range(6)], 0.9, 4.1, ch)
     nut.location = loc
@@ -606,10 +607,13 @@ def build_switch(hold, pal):
     for i in range(10):
         thr += [(4.3, 4.0 + i * 0.6 + 0.3), (4.75, 4.0 + i * 0.6 + 0.6)]
     thr += [(4.3, 10.4), (3.6, 11.0), (2.6, 11.0), (2.6, 8.0)]
-    lathe("sw_bush", thr, ch, 64, loc)
+    bush = lathe("sw_bush", thr, ch, 64, loc)
+    for o in (wash, nut, bush):
+        o.scale = (K, K, K)
     piv = bpy.data.objects.new("sw_pivot", None)
     bpy.context.collection.objects.link(piv)
-    piv.location = P(s["cx"], s["cy"], 9.0)
+    piv.location = P(s["cx"], s["cy"], 9.0 * K)
+    piv.scale = (K, K, K)
     L0, r0, r1 = 17.0, 3.3, 2.7
     prof = [(0, 0.0), (r0, 0.0)] + [(r0 + (r1 - r0) * (i / 10) ** 0.8, L0 * i / 10) for i in range(1, 11)] + \
         quarter(r1, 0.0, L0, 8)[1:-1] + [(0, L0 + r1)]
