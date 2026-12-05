@@ -11,13 +11,13 @@
   ]
  },
  "logo": {
-  "x": 38,
-  "y": 34,
-  "h": 54
+  "x": 64,
+  "y": 28,
+  "h": 58
  },
  "subtitle": {
   "x": 40,
-  "y": 110,
+  "y": 128,
   "text": "INSTRUMENT PITCH BEND"
  },
  "screws": [

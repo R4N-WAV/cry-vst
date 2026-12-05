@@ -28,7 +28,8 @@ PW, PH = L["panel"]["w"], L["panel"]["h"]
 def args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     o = {"out": os.path.join(OUTDIR, "mockup.png"), "scale": 2.0, "samples": 96, "pitch": 0.0,
-         "character": "shift", "inout": "in", "only": "full", "blend": None}
+         "character": "shift", "inout": "in", "only": "full", "blend": None, "cap": "cream",
+         "border": ""}
     i = 0
     while i < len(a):
         k = a[i][2:]
@@ -111,11 +112,20 @@ def mat_panel():
     mulspk.inputs["Factor"].default_value = 1.0
     Ln.new(ramp.outputs[0], mulspk.inputs[6])
     Ln.new(spr.outputs[0], mulspk.inputs[7])
+    wimg = N.new("ShaderNodeTexImage")
+    wimg.image = bpy.data.images.load(os.path.join(OUTDIR, "panel_wear.png"))
+    wimg.image.colorspace_settings.name = "Non-Color"
+    Ln.new(tc.outputs["Generated"], wimg.inputs[0])
+    worn = N.new("ShaderNodeMix")
+    worn.data_type = "RGBA"
+    Ln.new(wimg.outputs["Color"], worn.inputs["Factor"])
+    Ln.new(mulspk.outputs[2], worn.inputs[6])
+    worn.inputs[7].default_value = (min(1, base[0] * 1.9), min(1, base[1] * 2.3), min(1, base[2] * 1.45), 1)
     # ink
     mixc = N.new("ShaderNodeMix")
     mixc.data_type = "RGBA"
     Ln.new(img.outputs["Color"], mixc.inputs["Factor"])
-    Ln.new(mulspk.outputs[2], mixc.inputs[6])
+    Ln.new(worn.outputs[2], mixc.inputs[6])
     mixc.inputs[7].default_value = (0.80, 0.79, 0.76, 1)
     Ln.new(mixc.outputs[2], b.inputs["Base Color"])
     # roughness: paint satin with drift, ink a bit glossier
@@ -309,82 +319,134 @@ def build_panel():
 
 
 def build_screw(x, y, seed):
-    m = bpy.data.materials.get("screw") or mat_simple("screw", (0.02, 0.02, 0.022), 0.35, metal=0.9)[0]
+    m = bpy.data.materials.get("screw")
+    if m is None:
+        m, nt, bs = mat_simple("screw", (0.012, 0.012, 0.013), 0.3, metal=0.3, coat=0.7)
+        add_micro_bump(nt, bs, 900, 0.05)
+    R = 12.5
     bm = bmesh.new()
-    bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=8.0 * MM)
+    bmesh.ops.create_uvsphere(bm, u_segments=64, v_segments=32, radius=R * MM)
     for v in list(bm.verts):
         if v.co.z < -1e-6:
             v.co.z = 0.0
-    bmesh.ops.scale(bm, vec=(1, 1, 0.38), verts=bm.verts)
+    bmesh.ops.scale(bm, vec=(1, 1, 0.42), verts=bm.verts)
     ob = mesh_obj("screw", bm, m)
-    ob.location = P(x, y, 0.2)
-    # Phillips recess
+    ob.location = P(x, y, 0.0)
+    # Phillips recess: two wide slots with tapered ends
     for i, ang in enumerate((0.0, math.pi / 2)):
-        c = prism("slot", rounded_rect(9.5, 1.9, 0.6, 3), -1, 6, None)
-        c.location = P(x, y, 1.6)
+        c = prism("slot", [(-8.5, -1.9), (-6.5, -2.4), (6.5, -2.4), (8.5, -1.9), (8.5, 1.9), (6.5, 2.4), (-6.5, 2.4),
+                           (-8.5, 1.9)], -1, 8, None)
+        c.location = P(x, y, 1.0)
         c.rotation_euler.z = ang + seed
-        c.display_type = "WIRE"
         c.hide_render = True
         md = ob.modifiers.new("cut%d" % i, "BOOLEAN")
         md.object = c
         md.operation = "DIFFERENCE"
         md.solver = "EXACT"
-    # countersink washer ring
-    ring = cyl("screw_ring", 9.2, -0.2, 0.3, bpy.data.materials.get("screwring") or
-               mat_simple("screwring", (0.03, 0.03, 0.035), 0.5, metal=0.6)[0], 64, 0.2)
-    ring.location = P(x, y, 0)
+    # conical centre of the recess
+    bev = ob.modifiers.new("bev", "BEVEL")
+    bev.width = 0.35 * MM
+    bev.segments = 2
+    bev.limit_method = "ANGLE"
     return ob
 
 
-def build_knob(pitch_st):
+CAPS = {"cream": (226, 222, 208), "black": (24, 24, 26), "orange": (232, 108, 28), "red": (200, 36, 36),
+        "green": (38, 128, 58), "yellow": (238, 192, 30), "teal": (30, 150, 150), "silver": (175, 176, 180)}
+
+
+def mat_cap(name):
+    rgb = CAPS[name]
+    base = [srgb_to_lin(c) for c in rgb]
+    m, nt, b = mat_simple("knob_cap", tuple(base), 0.5, coat=0.15)
+    N, Ln = nt.nodes, nt.links
+    tc = N.new("ShaderNodeTexCoord")
+    # painted, grainy cap: fine noise in colour and bump
+    nz = N.new("ShaderNodeTexNoise")
+    nz.inputs["Scale"].default_value = 1500.0
+    nz.inputs["Detail"].default_value = 2.0
+    Ln.new(tc.outputs["Object"], nz.inputs["Vector"])
+    bp = N.new("ShaderNodeBump")
+    bp.inputs["Strength"].default_value = 0.35
+    bp.inputs["Distance"].default_value = 0.00006
+    Ln.new(nz.outputs["Fac"], bp.inputs["Height"])
+    Ln.new(bp.outputs[0], b.inputs["Normal"])
+    mott = N.new("ShaderNodeTexNoise")
+    mott.inputs["Scale"].default_value = 60.0
+    Ln.new(tc.outputs["Object"], mott.inputs["Vector"])
+    ramp = N.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].color = (base[0] * 0.85, base[1] * 0.85, base[2] * 0.85, 1)
+    ramp.color_ramp.elements[1].color = (base[0] * 1.08, base[1] * 1.08, base[2] * 1.08, 1)
+    Ln.new(mott.outputs["Fac"], ramp.inputs[0])
+    Ln.new(ramp.outputs[0], b.inputs["Base Color"])
+    light = sum(rgb) / 3 > 150
+    return m, light
+
+
+def build_knob(pitch_st, cap_name="cream"):
     k = L["pitch"]
     root = bpy.data.objects.new("knob", None)
     bpy.context.collection.objects.link(root)
     root.location = P(k["cx"], k["cy"])
-    skirt_m = mat_simple("knob_skirt", (0.014, 0.014, 0.015), 0.42, coat=0.2)[0]
-    add_micro_bump(skirt_m.node_tree, skirt_m.node_tree.nodes["Principled BSDF"], 600, 0.05)
-    # knurled skirt: 72 ridges
-    R, n = k["skirt_r"], 72
+    skirt_m, nt, bs = mat_simple("knob_skirt", (0.028, 0.031, 0.036), 0.36, coat=0.35)
+    add_micro_bump(nt, bs, 700, 0.06)
+    # fluted skirt: 90 rounded flutes
+    R, n = k["skirt_r"], 64
     pts = []
-    for i in range(n * 4):
-        a = 2 * math.pi * i / (n * 4)
-        phase = i % 4
-        r = R if phase in (0, 1) else R - 1.6
+    for i in range(n * 8):
+        a = 2 * math.pi * i / (n * 8)
+        r = R - 2.4 * (0.5 - 0.5 * math.cos(2 * math.pi * i / 8)) ** 0.6
         pts.append((r * math.cos(a), r * math.sin(a)))
-    skirt = prism("knob_skirt", pts, 0, 16, skirt_m)
-    add_bevel(skirt, 0.5, 2, 50)
-    # chamfered shoulder ring between skirt and cap
-    shoulder = cyl("knob_shoulder", R - 3, 15.5, 19, skirt_m, 128, 1.8, 4)
-    # cap
-    cap = cyl("knob_cap", k["cap_r"], 18.5, 30, mat_brushed_cap(), 160, 2.4, 6)
-    # pointer: inlaid white line on the cap top, plus a line down the skirt
-    white = mat_simple("pointer", (0.85, 0.85, 0.82), 0.4)[0]
-    ptr = prism("pointer", [(-1.6, 18), (1.6, 18), (1.6, k["cap_r"] - 5), (-1.6, k["cap_r"] - 5)], 29.0, 30.15, white)
+    skirt = prism("knob_skirt", pts, 0, 13, skirt_m)
+    for p in skirt.data.polygons:
+        p.use_smooth = True
+    skirt.data.set_sharp_from_angle(angle=math.radians(50))
+    # sloped top of the skirt (cone frustum) up to the cap
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, segments=180, radius1=(R - 0.6) * MM, radius2=(k["cap_r"] + 2) * MM,
+                          depth=6 * MM)
+    bmesh.ops.translate(bm, vec=(0, 0, 16 * MM), verts=bm.verts)
+    top = mesh_obj("knob_skirt_top", bm, skirt_m)
+    add_bevel(top, 0.8, 3, 30)
+    cm, light = mat_cap(cap_name)
+    cap = cyl("knob_cap", k["cap_r"], 18.0, 31, cm, 180, 4.5, 8)
+    ptr_col = (0.02, 0.02, 0.02) if light else (0.80, 0.80, 0.78)
+    ptr_m = mat_simple("pointer", ptr_col, 0.35, metal=0.0 if light else 0.4)[0]
+    # pointer on the cap: from near the centre to the edge, a little proud of the surface
+    ptr = prism("pointer", [(-2.0, 10), (2.0, 10), (2.3, k["cap_r"] - 3.2), (-2.3, k["cap_r"] - 3.2)], 30.2, 31.15, ptr_m)
     add_bevel(ptr, 0.3, 2, 40)
-    ptr2 = prism("pointer_skirt", [(-1.7, R - 2.2), (1.7, R - 2.2), (1.7, R + 0.25), (-1.7, R + 0.25)], 1.0, 15.2, white)
-    for o in (skirt, shoulder, cap, ptr, ptr2):
+    # and continuing across the sloped skirt top (white on the dark skirt)
+    white = mat_simple("pointer_w", (0.82, 0.82, 0.8), 0.4)[0]
+    sl = prism("pointer_skirt", [(-2.3, k["cap_r"] + 1.5), (2.3, k["cap_r"] + 1.5), (2.5, R - 1.2), (-2.5, R - 1.2)],
+               0, 1.0, white)
+    sl.location.z = 0
+    # tilt the strip to follow the frustum
+    h0, h1 = 19.0, 13.2
+    for v in sl.data.vertices:
+        rr = v.co.y / MM
+        t = (rr - (k["cap_r"] + 1.5)) / ((R - 1.2) - (k["cap_r"] + 1.5))
+        v.co.z += (h0 + (h1 - h0) * t) * MM
+    for o in (skirt, top, cap, ptr, sl):
         o.parent = root
     root.rotation_euler.z = -math.radians(pitch_st / k["range_st"] * k["sweep_deg"] / 2)
-    # recessed collar in the panel under the knob (dark shadow ring)
-    collar = cyl("knob_collar", R + 4, -0.6, 0.15, mat_simple("collar", (0.01, 0.01, 0.012), 0.6)[0], 128, 0.3)
-    collar.location = P(k["cx"], k["cy"])
     return root
 
 
 def build_inout(on):
     b = L["button_inout"]
     chrome = bpy.data.materials.get("chrome") or mat_simple("chrome", (0.85, 0.85, 0.86), 0.12, metal=1.0)[0]
-    bez = cyl("btn_bezel", b["r"] + 5, 0, 3.0, chrome, 128, 1.2, 4)
+    dark = mat_simple("bezel_dark", (0.03, 0.032, 0.036), 0.3, metal=0.6, coat=0.4)[0]
+    bez = cyl("btn_bezel", b["r"] + 5, 0, 3.0, dark, 128, 1.2, 4)
     bez.location = P(b["cx"], b["cy"])
     hole = cyl("btn_well", b["r"] + 1.2, 2.0, 3.2, mat_simple("well", (0.005, 0.005, 0.005), 0.8)[0], 96)
     hole.location = P(b["cx"], b["cy"])
-    rub = mat_simple("btn_rubber", (0.022, 0.022, 0.024), 0.55, coat=0.1)[0]
-    add_micro_bump(rub.node_tree, rub.node_tree.nodes["Principled BSDF"], 1200, 0.15)
+    rub = mat_simple("btn_cap", (0.012, 0.012, 0.013), 0.28, coat=0.5)[0]
+    add_micro_bump(rub.node_tree, rub.node_tree.nodes["Principled BSDF"], 1200, 0.05)
     top = 9.0 if on else 12.0
-    cap = cyl("btn_cap", b["r"], 2.5, top, rub, 128, 3.0, 6)
+    cap = cyl("btn_cap", b["r"], 2.5, top, rub, 128, 5.0, 8)
     cap.location = P(b["cx"], b["cy"])
     led = L["led_inout"]
-    lb = cyl("led_bezel", led["r"] + 3.2, 0, 2.2, chrome, 64, 0.8, 3)
+    lb = cyl("led_bezel", led["r"] + 3.2, 0, 2.2, dark, 64, 0.8, 3)
     lb.location = P(led["cx"], led["cy"])
     bm = bmesh.new()
     bmesh.ops.create_uvsphere(bm, u_segments=48, v_segments=24, radius=led["r"] * MM)
@@ -396,7 +458,7 @@ def build_inout(on):
     lo.location = P(led["cx"], led["cy"], 1.5)
     if on:
         pl = bpy.data.lights.new("led_glow", "POINT")
-        pl.energy = 0.03
+        pl.energy = 0.08
         pl.color = (0.2, 1.0, 0.25)
         pl.shadow_soft_size = 0.004
         lp = bpy.data.objects.new("led_glow", pl)
@@ -506,11 +568,18 @@ def main():
     build_panel()
     for i, (x, y) in enumerate(L["screws"]):
         build_screw(x, y, 0.37 * i + 0.2)
-    build_knob(o["pitch"])
+    build_knob(o["pitch"], o["cap"])
     build_inout(o["inout"] == "in")
     build_switch(o["character"] == "keep")
     build_lights_camera(o["scale"])
     setup_render(o["samples"], o["out"])
+    if o["border"]:
+        x0, y0, x1, y1 = [float(v) for v in o["border"].split(",")]
+        sc = bpy.context.scene
+        sc.render.use_border = True
+        sc.render.use_crop_to_border = True
+        sc.render.border_min_x, sc.render.border_max_x = x0 / PW, x1 / PW
+        sc.render.border_min_y, sc.render.border_max_y = 1 - y1 / PH, 1 - y0 / PH
     if o["blend"]:
         bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(o["blend"]))
     bpy.ops.render.render(write_still=True)
