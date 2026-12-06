@@ -4,6 +4,7 @@
 #include "pluginterfaces/base/funknown.h"
 #include "pluginterfaces/vst/vsttypes.h"
 #include <algorithm>
+#include "cry_pitch_text.h"
 
 namespace Glide {
 
@@ -32,17 +33,10 @@ constexpr int kStatusBitsCount = 5;
 inline constexpr const char* kMsgCurve = "glide.curve";
 inline constexpr const char* kMsgCurveAttr = "data";
 
-// Cry's pitch range: +-12 semitones.
-inline constexpr double kCryRangeSt = 12.0;
-inline double cryNormToSt(double u) noexcept {
-    if (!(u >= 0.0)) u = 0.0;
-    if (u > 1.0) u = 1.0;
-    return 2.0 * kCryRangeSt * u - kCryRangeSt;
-}
-inline double cryStToNorm(double p) noexcept {
-    if (!(p >= -kCryRangeSt)) p = -kCryRangeSt;
-    if (p > kCryRangeSt) p = kCryRangeSt;
-    return (p + kCryRangeSt) / (2.0 * kCryRangeSt);
-}
+// Cry's pitch range: +-12 semitones.  One canonical conversion (cry_pitch_text.h) for controller, editor
+// and processor: p = 24 n - 12 st.
+inline constexpr double kCryRangeSt = Cry::PitchText::kRangeSt;
+inline double cryNormToSt(double u) noexcept { return Cry::PitchText::normToSt(u); }
+inline double cryStToNorm(double p) noexcept { return Cry::PitchText::stToNorm(p); }
 
 } // namespace Glide

@@ -1,5 +1,6 @@
 #include "cry_editor.h"
 #include "cry_layout.h"
+#include "cry_pitch_text.h"
 #include "cry_theme.h"
 #include "glide_ids.h"
 #include "glide_vst_controller.h"
@@ -13,10 +14,14 @@
 #include <vector>
 #endif
 #include "vstgui/lib/platform/iplatformbitmap.h"
+#include "vstgui/lib/cdropsource.h"
+#include "base/source/fobject.h"
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstring>
+#include <cstdio>
 #include <string>
 
 using namespace VSTGUI;
@@ -195,6 +200,8 @@ public:
         case VirtualKey::PageUp: d = 100; break;
         case VirtualKey::PageDown: d = -100; break;
         case VirtualKey::Home: zero = true; break;
+        case VirtualKey::Return: case VirtualKey::Enter:   // accessible exact entry (v1.6.0)
+            ed_->startTextEntry(this); e.consumed = true; return;
         default: if (e.character == '0') zero = true; break;
         }
         if (!d && !zero) return;
@@ -383,6 +390,18 @@ bool PLUGIN_API CryEditor::open(void* parent, const PlatformType& platformType) 
     switch_ = new ToggleControl(logicalRect(Cry::Layout::kSwitchRect), this, kTimbreId);
     mix_ = new ScrewControl(logicalRect(Cry::Layout::kMixRect), this, kMixId);
     for (auto* c : {knob_, inout_, switch_, mix_}) frame->addView(c);
+    {   // transient semitone readout under the knob (no mouse interaction)
+        const int cx = Cry::Layout::kKnobCenter[0];
+        readout_ = new CTextLabel(CRect(cx - 70, Cry::Layout::kKnobRect[3] + 2, cx + 70, Cry::Layout::kKnobRect[3] + 18));
+        readout_->setBackColor(CColor(10, 16, 34, 200));
+        readout_->setFrameColor(CColor(0, 0, 0, 0));
+        readout_->setFontColor(CColor(230, 236, 245));
+        readout_->setHoriAlign(kCenterText);
+        readout_->setMouseEnabled(false);
+        readout_->setVisible(false);
+        frame->addView(readout_);
+        readoutNorm_ = controller_->getParamNormalized(kPitchId);
+    }
     knob_->setTooltipText(nullptr);
     theme_ = -1;
     loadTheme(controller_->theme());
@@ -411,6 +430,7 @@ void PLUGIN_API CryEditor::close() {
         frame = nullptr;
     }
     knob_ = inout_ = switch_ = mix_ = nullptr;
+    readout_ = nullptr;
 }
 
 void CryEditor::loadTheme(int theme) {
@@ -433,6 +453,85 @@ void CryEditor::refresh() {
         const float v = float(controller_->getParamNormalized(c->getTag()));
         if (!c->isEditing() && c->getValueNormalized() != v) { c->setValueNormalized(v); c->invalid(); }
     }
+    // live semitone readout: shown while Pitch moves (mouse, typing, host automation), hidden 1.5 s later
+    const double n = controller_->getParamNormalized(kPitchId);
+    if (n != readoutNorm_) { readoutNorm_ = n; showReadout(false); }
+    else if (readout_ && readout_->isVisible() && --readoutTicks_ <= 0) { readout_->setVisible(false); frame->invalid(); }
+}
+
+void CryEditor::showReadout(bool withLane) {
+    if (!frame || !readout_) return;
+    const double n = controller_->getParamNormalized(kPitchId);
+    std::string t = Cry::PitchText::format(Cry::PitchText::normToSt(n));
+    if (withLane) {   // after typing: the host-lane equivalent for clip points the host keeps normalized
+        char b[48];
+        std::snprintf(b, sizeof b, "  lane %.4f %%", n * 100.0);
+        t += b;
+    }
+    readout_->setText(t.c_str());
+    readout_->setVisible(true);
+    readout_->invalid();
+    readoutTicks_ = withLane ? 200 : 50;   // 30 ms timer: 6 s after typing, 1.5 s otherwise
+}
+
+std::string CryEditor::clipItemLabel(double st, bool unit01) {
+    const double n = Cry::PitchText::stToNorm(st);
+    char b[96];
+    if (unit01) std::snprintf(b, sizeof b, "Copy %s as clip value 0-1 (%.9g)", Cry::PitchText::format(st).c_str(), n);
+    else std::snprintf(b, sizeof b, "Copy %s as clip value %% (%.7g)", Cry::PitchText::format(st).c_str(), n * 100.0);
+    return b;
+}
+
+// Puts the current pitch's normalized lane value on the clipboard, for a host-owned automation point
+// that only accepts the lane's own unit (default clip limits 0..1, linear).  Never touches host data.
+void CryEditor::copyClipValue(bool unit01) {
+    if (!frame) return;
+    const double n = controller_->getParamNormalized(kPitchId);
+    char b[32];
+    if (unit01) std::snprintf(b, sizeof b, "%.9g", n);
+    else std::snprintf(b, sizeof b, "%.7g", n * 100.0);
+    frame->setClipboard(CDropSource::create(b, uint32_t(std::strlen(b)), IDataPackage::kText));
+    controller_->noteUiEvent(kPitchId, unit01 ? "copy-clip-01" : "copy-clip-pct");
+}
+
+// Plug-in entries added to the host's own parameter menu (IContextMenu::addItem): the host's items,
+// including its automation command, stay as they are.
+namespace {
+class PitchMenuTarget : public Vst::IContextMenuTarget, public FObject {
+public:
+    PitchMenuTarget(CryEditor* ed, CControl* knob) : ed_(ed), knob_(knob) { ed_->addRef(); }
+    ~PitchMenuTarget() override { ed_->release(); }
+    tresult PLUGIN_API executeMenuItem(int32 tag) override {
+        if (!ed_->isOpen()) return kResultFalse;
+        if (tag == 1) ed_->startTextEntry(knob_);
+        else if (tag == 2) ed_->copyClipValue(false);
+        else if (tag == 3) ed_->copyClipValue(true);
+        return kResultOk;
+    }
+    OBJ_METHODS(PitchMenuTarget, FObject)
+    DEFINE_INTERFACES DEF_INTERFACE(Vst::IContextMenuTarget) END_DEFINE_INTERFACES(FObject)
+    REFCOUNT_METHODS(FObject)
+private:
+    CryEditor* ed_;
+    CControl* knob_;
+};
+void setName(Vst::IContextMenu::Item& it, const std::string& s) { Cry::PitchText::utf8ToUtf16(s, reinterpret_cast<char16_t*>(it.name), 128); }
+} // namespace
+
+void CryEditor::addPitchItems(Vst::IContextMenu* menu, CControl* knob) {
+    auto* target = new PitchMenuTarget(this, knob);
+    const double st = Cry::PitchText::normToSt(controller_->getParamNormalized(kPitchId));
+    Vst::IContextMenu::Item it{};
+    it.flags = Vst::IContextMenu::Item::kIsSeparator; it.tag = 0; setName(it, "");
+    menu->addItem(it, target);
+    it.flags = 0;
+    it.tag = 1; setName(it, "Type pitch in semitones...");
+    menu->addItem(it, target);
+    it.tag = 2; setName(it, clipItemLabel(st, false));
+    menu->addItem(it, target);
+    it.tag = 3; setName(it, clipItemLabel(st, true));
+    menu->addItem(it, target);
+    target->release();   // the menu holds its own references
 }
 
 double CryEditor::paramNormalized(Vst::ParamID id) const { return controller_->getParamNormalized(id); }
@@ -460,6 +559,7 @@ void CryEditor::openContextMenu(CControl* control, CPoint where) {
     if (FUnknownPtr<Vst::IComponentHandler3> h3 = controller_->getComponentHandler()) {
         Vst::ParamID pid = id;
         if (Vst::IContextMenu* menu = h3->createContextMenu(this, &pid)) {
+            if (id == kPitchId) addPitchItems(menu, control);   // v1.6.0: exact semitone entry beside the host's own items
             CPoint p = where;
             frame->getTransform().transform(p);   // view coordinates, as VSTGUI's VST3Editor does
             controller_->noteUiEvent(id, "host-menu");
@@ -473,9 +573,17 @@ void CryEditor::openContextMenu(CControl* control, CPoint where) {
     // 2. local fallback for hosts without a parameter menu: type a value / reset
     controller_->noteUiEvent(id, "local-menu");
     auto* m = new COptionMenu(CRect(where, CPoint(1, 1)), nullptr, -1);
-    auto* type = new CCommandMenuItem(CCommandMenuItem::Desc("Type value..."));
+    auto* type = new CCommandMenuItem(CCommandMenuItem::Desc(id == kPitchId ? "Type pitch in semitones..." : "Type value..."));
     type->setActions([this, control](CCommandMenuItem*) { startTextEntry(control); });
     m->addEntry(type);
+    if (id == kPitchId) {
+        const double st = Cry::PitchText::normToSt(controller_->getParamNormalized(kPitchId));
+        for (int k = 0; k < 2; ++k) {
+            auto* cp = new CCommandMenuItem(CCommandMenuItem::Desc(clipItemLabel(st, k == 1).c_str()));
+            cp->setActions([this, k](CCommandMenuItem*) { copyClipValue(k == 1); });
+            m->addEntry(cp);
+        }
+    }
     auto* reset = new CCommandMenuItem(CCommandMenuItem::Desc("Reset to default"));
     reset->setActions([this, id](CCommandMenuItem*) {
         Vst::ParameterInfo pi{};
@@ -499,14 +607,14 @@ void CryEditor::startTextEntry(CControl* control) {
     finishTextEntry(false);
     textParam_ = Vst::ParamID(control->getTag());
     const CRect cr = control->getViewSize();
-    CRect r(0, 0, 84, 18);
-    r.offset(cr.getCenter().x - 42, cr.getCenter().y - 9);
+    CRect r(0, 0, 96, 18);
+    r.offset(cr.getCenter().x - 48, cr.getCenter().y - 9);
     textEdit_ = new CTextEdit(r, this, -100);
     Vst::String128 s;
     controller_->getParamStringByValue(textParam_, controller_->getParamNormalized(textParam_), s);
-    std::string utf8;
-    for (int i = 0; s[i] && i < 127; ++i) utf8.push_back(s[i] < 128 ? char(s[i]) : '?');
+    const std::string utf8 = Cry::PitchText::utf16ToUtf8(reinterpret_cast<const char16_t*>(s));
     textEdit_->setText(utf8.c_str());
+    if (textParam_ == kPitchId) textEdit_->setTooltipText("Semitones, -12 to +12 (e.g. -2, +0.5). Enter: apply, Esc: cancel");
     textEdit_->setBackColor(CColor(10, 16, 34, 235));
     textEdit_->setFontColor(CColor(230, 236, 245));
     textEdit_->setFrameColor(CColor(120, 140, 190));
@@ -520,11 +628,22 @@ void CryEditor::finishTextEntry(bool commit) {
     if (commit) {
         const std::string t = textEdit_->getText().getString();
         Vst::String128 s{};
-        size_t i = 0;
-        for (; i < t.size() && i < 127; ++i) s[i] = Vst::TChar(static_cast<unsigned char>(t[i]));
-        s[i] = 0;
+        Cry::PitchText::utf8ToUtf16(t, reinterpret_cast<char16_t*>(s), 128);
         Vst::ParamValue v = 0;
-        if (controller_->getParamValueByString(textParam_, s, v) == kResultOk) { beginGesture(textParam_); perform(textParam_, v); endGesture(textParam_); }
+        if (controller_->getParamValueByString(textParam_, s, v) == kResultOk) {
+            beginGesture(textParam_); perform(textParam_, v); endGesture(textParam_);
+            controller_->noteUiEvent(textParam_, "typed");
+            if (textParam_ == kPitchId) showReadout(true);
+        } else if (textParam_ == kPitchId) {
+            // rejected: value unchanged; keep the field open with a range hint (Esc cancels)
+            std::string hint;
+            double st = 0.0;
+            Cry::PitchText::parse(t, st, &hint);
+            textEdit_->setText("");
+            textEdit_->setPlaceholderString(hint.c_str());
+            controller_->noteUiEvent(textParam_, "rejected");
+            return;
+        }
     }
     CTextEdit* te = textEdit_;
     textEdit_ = nullptr;

@@ -398,6 +398,47 @@ int main(int argc, char** argv) {
         }
         a.close();
     }
+
+    // ---- 9. v1.6.0: exact semitone entry, typed '\u2212 2' (Unicode minus) -> wire 5/12 -> 195.998 Hz from 220 Hz ----
+    std::printf("[semitones: typed -2 renders -2]\n");
+    {
+        Instance a;
+        a.open(module, 512, kRealtime);
+        ParamValue v = -1;
+        const bool okParse = a.ctrl->getParamValueByString(0, (TChar*)u"\u22122", v) == kResultOk;
+        CHECK(okParse && v == 5.0 / 12.0, "'\u22122' parses to %.17g (5/12 = 0.41666666666666669)", v);
+        ParamValue keep = 0.25;
+        CHECK(a.ctrl->getParamValueByString(0, (TChar*)u"13", keep) != kResultOk && a.ctrl->getParamValueByString(0, (TChar*)u"-2 junk", keep) != kResultOk,
+              "out-of-range and trailing-junk text are rejected");
+        CHECK(std::abs(a.ctrl->normalizedParamToPlain(0, v) + 2.0) < 1e-15 && std::abs(a.ctrl->plainParamToNormalized(0, -2.0) - 5.0 / 12.0) < 1e-15,
+              "plain <-> normalized: -2 st <-> 5/12");
+        ParameterInfo pi{};
+        a.ctrl->getParameterInfo(0, pi);
+        char u8[8]; int i = 0; for (; pi.units[i] && i < 7; ++i) u8[i] = char(pi.units[i]); u8[i] = 0;
+        CHECK(pi.id == 0 && pi.stepCount == 0 && pi.defaultNormalizedValue == 0.5 && (pi.flags & ParameterInfo::kCanAutomate) && std::string(u8) == "st",
+              "Pitch: id 0, continuous, default 0.5, automatable, units '%s'", u8);
+        const size_t n = 48000 * 5;
+        std::vector<std::vector<float>> xs(2, std::vector<float>(n));
+        for (size_t k = 0; k < n; ++k) xs[0][k] = xs[1][k] = float(0.25 * std::sin(2 * std::numbers::pi * 220.0 * double(k) / 48000.0));
+        Instance c; c.open(module, 512, kRealtime);
+        auto y = c.run(xs, [&](int64_t start, int, ParameterChanges& ch) { if (start == 0) addPoint(ch, 0, 0, v); });
+        // frequency by phase slope of the analytic signal around the expected tone
+        const double fe = 220.0 * std::pow(2.0, -2.0 / 12.0);
+        const size_t a0 = 48000 * 2, b0 = 48000 * 4, win = 480;
+        double sx = 0, sy = 0, sxx = 0, sxy = 0, prev = 0, unwrap = 0; size_t k = 0;
+        for (size_t s0 = a0; s0 + win <= b0; s0 += win, ++k) {
+            double re = 0, im = 0;
+            for (size_t j = s0; j < s0 + win; ++j) { const double ph = 2 * std::numbers::pi * fe * double(j) / 48000.0; re += y[0][j] * std::cos(ph); im -= y[0][j] * std::sin(ph); }
+            const double ph = std::atan2(im, re);
+            if (k > 0) { double d = ph - prev; while (d > std::numbers::pi) d -= 2 * std::numbers::pi; while (d < -std::numbers::pi) d += 2 * std::numbers::pi; unwrap += d; }
+            prev = ph;
+            const double t = double(s0) / 48000.0;
+            sx += t; sy += unwrap; sxx += t * t; sxy += t * unwrap;
+        }
+        const double f = fe + ((double(k) * sxy - sx * sy) / (double(k) * sxx - sx * sx)) / (2 * std::numbers::pi);
+        CHECK(std::abs(f - 195.998) < 0.002, "220 Hz at typed -2 st renders %.4f Hz (target 195.998)", f);
+        c.close(); a.close();
+    }
     std::printf("\n%s (%d failures)\n", gFail ? "FAILED" : "ALL PASSED", gFail);
     return gFail ? 1 : 0;
 }

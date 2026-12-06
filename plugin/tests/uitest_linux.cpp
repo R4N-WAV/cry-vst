@@ -84,14 +84,20 @@ private:
     Frame* frame_;
 };
 
-struct MenuLog { int created = 0; ParamID id = 0xFFFFFFFF; bool hadId = false; int popups = 0; int x = -1, y = -1; };
+struct MenuItemLog { std::string name; int32 tag; int32 flags; IContextMenuTarget* target; };
+struct MenuLog { int created = 0; ParamID id = 0xFFFFFFFF; bool hadId = false; int popups = 0; int x = -1, y = -1; std::vector<MenuItemLog> items; };
 
 class FakeMenu : public IContextMenu {
 public:
     explicit FakeMenu(MenuLog* l) : log_(l) {}
     int32 PLUGIN_API getItemCount() override { return 3; }
     tresult PLUGIN_API getItem(int32, Item&, IContextMenuTarget**) override { return kResultFalse; }
-    tresult PLUGIN_API addItem(const Item&, IContextMenuTarget*) override { return kResultOk; }
+    tresult PLUGIN_API addItem(const Item& it, IContextMenuTarget* t) override {
+        std::string n; for (int i = 0; it.name[i] && i < 127; ++i) n.push_back(it.name[i] < 128 ? char(it.name[i]) : '?');
+        if (t) t->addRef();   // the test keeps the target to execute it after the popup returns
+        log_->items.push_back({n, it.tag, it.flags, t});
+        return kResultOk;
+    }
     tresult PLUGIN_API removeItem(const Item&, IContextMenuTarget*) override { return kResultOk; }
     tresult PLUGIN_API popup(UCoord x, UCoord y) override { ++log_->popups; log_->x = x; log_->y = y; return kResultOk; }
     tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override {
@@ -221,6 +227,47 @@ int main(int argc, char** argv) {
             // close the local menu
             ui.key(XK_Escape); frame.pump(dpy, 0.2);
         }
+    }
+    if (hostMenu) {   // v1.6.0: plug-in items appended to the host's own PITCH menu, executed like a host would
+        std::printf("[PITCH: plug-in items in the host menu]\n");
+        h.menu = MenuLog{}; h.edits.clear();
+        ui.click(ox + kKnobCenter[0], oy + kKnobCenter[1], 3);
+        frame.pump(dpy, 0.15);
+        auto find = [&](const char* prefix) -> MenuItemLog* { for (auto& it : h.menu.items) if (it.name.rfind(prefix, 0) == 0) return &it; return nullptr; };
+        MenuItemLog* type = find("Type pitch in semitones");
+        MenuItemLog* pct = find("Copy 0.00 st as clip value %");
+        MenuItemLog* u01 = find("Copy 0.00 st as clip value 0-1");
+        CHECK(type && pct && u01 && h.menu.popups == 1, "host menu gained %zu plug-in items: '%s', '%s', '%s'", h.menu.items.size(),
+              type ? type->name.c_str() : "-", pct ? pct->name.c_str() : "-", u01 ? u01->name.c_str() : "-");
+        if (type) {
+            type->target->executeMenuItem(type->tag);
+            frame.pump(dpy, 0.2);
+            for (int i = 0; i < 8; ++i) ui.key(XK_BackSpace);
+            for (int i = 0; i < 8; ++i) ui.key(XK_Delete);
+            ui.key(XK_minus); ui.key(XK_2);
+            ui.key(XK_Return);
+            frame.pump(dpy, 0.3);
+            const double v = ctrl->getParamNormalized(0);
+            int b = 0, e = 0; for (auto& ed : h.edits) { b += ed.kind == 'b'; e += ed.kind == 'e'; }
+            if (std::getenv("CRY_UITEST_TRACE")) for (auto& ed : h.edits) std::printf("    edit %c id %u v %.6f\n", ed.kind, ed.id, ed.v);
+            CHECK(v == 5.0 / 12.0 && h.lastValue(0) == 5.0 / 12.0 && b == 1 && e == 1 && h.performs() == 1, "'Type pitch in semitones...' then '-2' Return: wire %.17g (5/12), %d begin / %d perform / %d end", v, b, h.performs(), e);
+        }
+        if (u01) {
+            h.edits.clear();
+            const tresult r = u01->target->executeMenuItem(u01->tag);
+            frame.pump(dpy, 0.1);
+            CHECK(r == kResultOk && h.performs() == 0 && ctrl->getParamNormalized(0) == 5.0 / 12.0, "'Copy ... clip value 0-1' runs, changes no parameter");
+        }
+        for (auto& it : h.menu.items) if (it.target) it.target->release();
+        // items appear on PITCH only
+        h.menu = MenuLog{};
+        ui.click(ox + kMixCenter[0], oy + kMixCenter[1], 3);
+        frame.pump(dpy, 0.15);
+        CHECK(h.menu.created == 1 && h.menu.items.empty(), "MIX menu: host items only");
+        // restore 0 st for the following tests
+        h.edits.clear();
+        ctrl->setParamNormalized(0, 0.5);
+        frame.pump(dpy, 0.1);
     }
     // a right-click outside every control asks for nothing
     h.menu = MenuLog{};

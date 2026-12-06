@@ -23,50 +23,13 @@ using namespace Steinberg::Vst;
 
 namespace Glide {
 
-std::string formatSemitones(double st) {
-    char buf[32];
-    double r = std::round(st * 100.0) / 100.0;
-    if (r == 0.0) r = 0.0;   // never "-0.00"
-    if (r == 0.0) std::snprintf(buf, sizeof buf, "0.00 st");
-    else std::snprintf(buf, sizeof buf, "%+.2f st", r);
-    return buf;
-}
+std::string formatSemitones(double st) { return Cry::PitchText::format(st); }
 
-// Accepts "7", "+7.5", "-3,25" (comma decimal), "7 st", "-250c", "-250 cents", "+50ct".
-bool parseSemitones(const std::string& text, double& st) {
-    std::string s;
-    for (char c : text) if (!std::isspace(static_cast<unsigned char>(c))) s.push_back(c == ',' ? '.' : c);
-    std::string lower = s;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    double scale = 1.0;
-    auto strip = [&](const char* suf) {
-        const size_t n = std::strlen(suf);
-        if (lower.size() >= n && lower.compare(lower.size() - n, n, suf) == 0) { lower.resize(lower.size() - n); return true; }
-        return false;
-    };
-    if (strip("cents") || strip("cent") || strip("ct") || strip("c")) scale = 0.01;
-    else if (strip("semitones") || strip("st")) scale = 1.0;
-    if (lower.empty()) return false;
-    const char* b = lower.data();
-    const char* e = b + lower.size();
-    if (*b == '+') ++b;
-    double v = 0.0;
-    auto res = std::from_chars(b, e, v);
-    if (res.ec != std::errc() || res.ptr != e || !std::isfinite(v)) return false;
-    st = std::clamp(v * scale, -kCryRangeSt, kCryRangeSt);
-    return true;
-}
+// v1.6.0: the shared parser (signs incl. U+2212, '.' or ',' decimal, st/cents units; out-of-range rejected).
+bool parseSemitones(const std::string& text, double& st) { return Cry::PitchText::parse(text, st, nullptr); }
 
-static std::string toUtf8(const TChar* s) {
-    std::string out;
-    for (; s && *s; ++s) out.push_back(*s < 128 ? char(*s) : '?');
-    return out;
-}
-static void toTChar(const std::string& s, String128 out) {
-    size_t i = 0;
-    for (; i < s.size() && i < 127; ++i) out[i] = TChar(static_cast<unsigned char>(s[i]));
-    out[i] = 0;
-}
+static std::string toUtf8(const TChar* s) { return Cry::PitchText::utf16ToUtf8(reinterpret_cast<const char16_t*>(s)); }
+static void toTChar(const std::string& s, String128 out) { Cry::PitchText::utf8ToUtf16(s, reinterpret_cast<char16_t*>(out), 128); }
 
 PitchParameter::PitchParameter(ParamID id, int32 flags, const TChar* title) {
     info.id = id;
