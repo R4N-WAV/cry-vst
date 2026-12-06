@@ -162,6 +162,7 @@ void SpectralEngine::reset() {
     nextAnalysis_ = firstFrame_;
     nextSynthesis_ = firstFrame_;
     phi_ = 0.0;
+    slope_ = 0.0;
     unityRun_ = settleSamples_;
     eFast_ = eSlow_ = 0.0; lastOnset_ = INT64_MIN; onsetHead_ = onsetCount_ = 0;
     for (auto& t : tracks_) {
@@ -593,7 +594,9 @@ void SpectralEngine::analyze(int64_t m) {
         rs.resize(w);
     }
 
-    fitEnvelope(fr, peaks_);
+    if (cfg_.timbreEstimator == 1) peakEnvelope(fr, peaks_);
+    else fitEnvelope(fr, peaks_);
+    if (cfg_.timbreDetrend && !peaks_.empty()) detrendEnvelope(fr, peaks_);
 
     for (int ch = 0; ch < channels_; ++ch) prevSpec_[ch] = fr.spec[ch];
     havePrev_ = true;
@@ -678,6 +681,74 @@ void SpectralEngine::fitEnvelope(Frame& fr, const std::vector<Peak>& peaks) {
     haveEnv_ = true;
 }
 
+// v1.5.0 experiment: upper envelope through the reliable peaks (piecewise linear in ln-amplitude over
+// log2 frequency), evaluated on the envelope grid, flat beyond the outermost peaks, smoothed in time.
+void SpectralEngine::peakEnvelope(Frame& fr, const std::vector<Peak>& peaks) {
+    const size_t K = envGridX_.size();
+    fr.pkX.clear(); fr.pkW.clear();
+    double maxDb = -1e9;
+    for (auto& p : peaks) maxDb = std::max(maxDb, p.db);
+    // reliable peaks, already sorted by bin
+    for (auto& p : peaks) {
+        if (p.db < maxDb - cfg_.timbrePeakRangeDb || p.hz <= 0.0) continue;
+        fr.pkX.push_back(std::log2(p.hz / 440.0));
+        fr.pkW.push_back(std::log(std::max(p.mag, 1e-30)));
+    }
+    if (fr.pkX.size() < 2) { fr.envH = lastEnv_; fr.spanLo = 1.0; fr.spanHi = 0.0; return; }
+    // optional pruning of points far below the line through their neighbours (side lobes / noise); off
+    // by default: on harmonic sources those points are the body's real valleys
+    if (cfg_.timbrePruneDb > 0.0) {
+        size_t w = 1;
+        for (size_t i = 1; i + 1 < fr.pkX.size(); ++i) {
+            const double x0 = fr.pkX[w - 1], y0 = fr.pkW[w - 1], x2 = fr.pkX[i + 1], y2 = fr.pkW[i + 1];
+            const double t = (fr.pkX[i] - x0) / std::max(x2 - x0, 1e-9);
+            const double line = y0 + (y2 - y0) * t;
+            if (fr.pkW[i] < line - cfg_.timbrePruneDb * 0.1151292546) continue;   // dB -> ln-amplitude
+            fr.pkX[w] = fr.pkX[i]; fr.pkW[w] = fr.pkW[i]; ++w;
+        }
+        fr.pkX[w] = fr.pkX.back(); fr.pkW[w] = fr.pkW.back(); ++w;
+        fr.pkX.resize(w); fr.pkW.resize(w);
+    }
+    fr.spanLo = fr.pkX.front(); fr.spanHi = fr.pkX.back();
+    const double a = haveEnv_ ? std::exp(-double(H_) / (cfg_.timbreSmoothSec * F_)) : 0.0;
+    size_t j = 0;
+    for (size_t k = 0; k < K; ++k) {
+        const double x = envGridX_[k];
+        double v;
+        if (x <= fr.pkX.front()) v = fr.pkW.front();
+        else if (x >= fr.pkX.back()) v = fr.pkW.back();
+        else {
+            while (j + 1 < fr.pkX.size() && fr.pkX[j + 1] < x) ++j;
+            const double t = (x - fr.pkX[j]) / std::max(fr.pkX[j + 1] - fr.pkX[j], 1e-9);
+            v = fr.pkW[j] + (fr.pkW[j + 1] - fr.pkW[j]) * t;
+        }
+        fr.envH[k] = haveEnv_ ? a * lastEnv_[k] + (1.0 - a) * v : v;
+    }
+    lastEnv_ = fr.envH;
+    haveEnv_ = true;
+}
+
+// Remove the straight-line (in ln-amplitude over log2 f) part of the envelope, fitted to the reliable peaks
+// weighted by their power: a pure tilt adds the same e(r f) - e(f) = slope * log2 r to every partial, which
+// is a level change, not a body correction.  Only the curvature (resonances) remains for the Hold law.
+void SpectralEngine::detrendEnvelope(Frame& fr, const std::vector<Peak>& peaks) {
+    double maxDb = -1e9;
+    for (auto& p : peaks) maxDb = std::max(maxDb, p.db);
+    double sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (auto& p : peaks) {
+        if (p.hz <= 0.0 || p.db < maxDb - 40.0) continue;
+        const double w = std::pow(10.0, (p.db - maxDb) / 20.0);
+        const double x = std::log2(p.hz / 440.0), y = std::log(std::max(p.mag, 1e-30));
+        sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y;
+    }
+    double slope = 0.0;
+    const double den = sw * sxx - sx * sx;
+    if (sw > 0 && den > 1e-12 * sw * sw) slope = (sw * sxy - sx * sy) / den;
+    slope = 0.5 * slope + 0.5 * slope_;   // light smoothing over frames
+    slope_ = slope;
+    for (size_t k = 0; k < envGridX_.size(); ++k) fr.envH[k] -= slope * envGridX_[k];
+}
+
 double SpectralEngine::envAt(const Frame& fr, double hz) const {
     const size_t K = envGridX_.size();
     const double x0 = envGridX_.front();
@@ -692,6 +763,11 @@ double SpectralEngine::envAt(const Frame& fr, double hz) const {
 double SpectralEngine::confidenceAt(const Frame& fr, double hz) const {
     if (hz <= 0.0) return 0.0;
     const double x = std::log2(hz / 440.0);
+    if (cfg_.timbreEstimator == 1) {   // inside the measured peak span: full; fading outside it
+        if (fr.spanHi < fr.spanLo) return 0.0;
+        const double out = std::max(fr.spanLo - x, x - fr.spanHi);
+        return cfg_.timbreWref * std::clamp(1.0 - out / cfg_.timbreEdgeOct, 0.0, 1.0);
+    }
     double W = 0.0;
     for (size_t i = 0; i < fr.pkX.size(); ++i) W += fr.pkW[i] * std::max(0.0, 1.0 - std::abs(x - fr.pkX[i]) / cfg_.timbreKernelOct);
     return W;

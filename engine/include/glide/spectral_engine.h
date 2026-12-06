@@ -71,13 +71,27 @@ struct EngineConfig {
     double onsetRefractorySec = 0.06;
 
     // Timbre law (§5)
-    double timbreMaxDb = 6.0;        // g
-    double timbreKnotsPerOctave = 6.0;
+    double timbreMaxDb = 9.0;        // g (v1.5.0: 9; v1.1.0: 6)
+    double timbreKnotsPerOctave = 24.0;   // v1.5.0: 24 (estimator 1); v1.1.0: 6
     double timbreLambda = 0.01;      // curvature penalty after weight normalization (swept: 1, 0.1, 0.01)
     double timbreEps = 1e-3;         // temporal regularization
     double timbreWref = 0.15;        // confidence reference density
     double timbreKernelOct = 0.5;    // half-width of the triangular confidence kernel
     double timbreSlewDbPerSec = 200.0;
+    // v1.5.0 experiment (switchable): 0 = v1.1.0 regularised fit with density confidence;
+    // 1 = upper envelope through the reliable spectral peaks, linear in log-amplitude over
+    //     log-frequency on a fine grid (timbreKnotsPerOctave), flat outside the measured peak span,
+    //     confidence 1 inside that span fading to 0 over timbreEdgeOct outside it, smoothed in
+    //     time with timbreSmoothSec.  The law itself is unchanged: G = exp(clamp(e(r f) - e(f))).
+    int timbreEstimator = 1;           // v1.5.0 default; 0 reproduces v1.1.0
+    double timbreEdgeOct = 0.33;
+    double timbreSmoothSec = 0.7;
+    double timbrePeakRangeDb = 30.0;   // peaks used: within this range of the frame's strongest
+    double timbrePruneDb = 0.0;        // >0: drop peaks this far below the line through their neighbours
+    // v1.5.0 experiment: remove the excitation's broad spectral tilt (weighted straight-line fit of
+    // ln-amplitude over log2 frequency through the frame's reliable peaks) from the envelope, so the Hold
+    // correction moves only body curvature and never the source slope (which travels with the pitch).
+    bool timbreDetrend = true;         // v1.5.0 default; false reproduces v1.1.0
 
     // Synthesis (v1.1.0).  Shared: every region's phase residual after an
     // integer-bin spectral translation, rho_j(i) = exp(i(d_j(i) - 2*pi*s_j*i/N)),
@@ -174,6 +188,7 @@ private:
         std::vector<Region> regions;
         std::vector<double> envH;            // envelope knot values (ln amplitude)
         std::vector<double> pkX, pkW;        // peaks for confidence
+        double spanLo = 1.0, spanHi = 0.0;   // estimator 1: log2(f/440) span of the reliable peaks
     };
 
     void ingest(const double* const* in, int ch, int i, double pSt, double q);
@@ -186,6 +201,9 @@ private:
     int allocTrack();
     int bandIndexForHz(double hz) const;
     void fitEnvelope(Frame& fr, const std::vector<Peak>& peaks);
+    void peakEnvelope(Frame& fr, const std::vector<Peak>& peaks);
+    void detrendEnvelope(Frame& fr, const std::vector<Peak>& peaks);
+    double slope_ = 0.0;
     double envAt(const Frame& fr, double hz) const;
     double confidenceAt(const Frame& fr, double hz) const;
     void freeRetiredTracks(int64_t synthesizedFrame);

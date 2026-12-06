@@ -87,6 +87,12 @@ void applySet(EngineConfig& c, const std::string& kv) {
         {"debugSingleRegionHz", &c.debugSingleRegionHz}};
     if (auto it = d.find(k); it != d.end()) { *it->second = v; return; }
     if (k == "maxPeaks") { c.maxPeaks = int(v); return; }
+    if (k == "timbreEstimator") { c.timbreEstimator = int(v); return; }
+    if (k == "timbreEdgeOct") { c.timbreEdgeOct = v; return; }
+    if (k == "timbreSmoothSec") { c.timbreSmoothSec = v; return; }
+    if (k == "timbrePeakRangeDb") { c.timbrePeakRangeDb = v; return; }
+    if (k == "timbrePruneDb") { c.timbrePruneDb = v; return; }
+    if (k == "timbreDetrend") { c.timbreDetrend = v != 0; return; }
     if (k == "dormantFrames") { c.dormantFrames = int(v); return; }
     if (k == "regionMinHalfBins") { c.regionMinHalfBins = int(v); return; }
     if (k == "phaseRecovery") { c.phaseRecovery = v != 0; return; }
@@ -107,6 +113,7 @@ int main(int argc, char** argv) {
     double constP = 0.0, timbre = 0.0; bool haveConst = false, hostAuto = false, offline = false, trim = true;
     int N = 0, H = 0, bits = 32;
     std::vector<std::string> sets;
+    bool voicing = false; double mixV = 1.0, bpm = 120.0;
     WsolaParams wp;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -127,6 +134,9 @@ int main(int argc, char** argv) {
         else if (a == "--no-trim") trim = false;
         else if (a == "--bits") bits = std::stoi(next());
         else if (a == "--set") sets.push_back(next());
+        else if (a == "--voicing") voicing = next() == "on";   // v1.5.0 product voicing (default off: neutral core)
+        else if (a == "--mix") mixV = std::stod(next());
+        else if (a == "--bpm") bpm = std::stod(next());
         else if (a == "--dump-command") dumpPath = next();
         else if (a == "--wsola-frame") wp.frame = std::stoi(next());
         else if (a == "--wsola-radius") wp.searchRadius = std::stoi(next());
@@ -171,6 +181,7 @@ int main(int argc, char** argv) {
             randomBlocks = true;
             if (block.size() > 7) rng.seed(unsigned(std::stoul(block.substr(7))));
         } else maxBlock = std::max(1, std::stoi(block));
+        proc.setNeutral(!voicing);
         proc.prepare(F, maxBlock, nch);
         proc.setQuality(q);
         proc.setOffline(offline);
@@ -213,7 +224,9 @@ int main(int argc, char** argv) {
                 pc = blockCmd.data();
                 for (int i = 0; i < n; ++i) cmd[pos + i] = blockCmd[i];   // record what the kernel saw
             }
-            proc.process<double>(ip, op, nch, n, pc, tim.data() + pos);
+            proc.setTransport(bpm, false);
+            std::vector<double> mixBlk(size_t(n), mixV);
+            proc.process<double>(ip, op, nch, n, pc, tim.data() + pos, mixBlk.data());
             pos += n;
         }
         out.ch.assign(nch, std::vector<double>());
