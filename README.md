@@ -1,33 +1,32 @@
-# Cry: VST3 pitch shifter (1.1.0)
+# Cry: advanced pitch shifter, VST3 (1.5.0)
 
-Cry is a small piece of hardware in a VST3: **PITCH** (±12 semitones, continuous), **FORMANT** (FOLLOW: formants move with the pitch, the sampled timbre; HOLD: formants held, the natural timbre) and **IN/OUT**. It always runs the engine at its highest quality, so what you hear is what the export renders.
+Cry is an advanced pitch shifter in a small piece of hardware: **PITCH** (±12 semitones, continuous), **FORMANT** (FOLLOW: formants move with the pitch; HOLD: the instrument's body stays where it is), **MIX** (dry/wet trim screw) and **IN/OUT**. It always runs at its highest quality, so what you hear is what the export renders.
 
 The panel is rendered in Blender (Cycles) from `ui/src/scene.py`; the plug-in draws those renders.
 
-![Cry](docs/screenshots/cry_editor.png)
+![Cry](docs/v1.5.0/faceplate/editor_v150_follow_1x.png)
 
-**Status (1.1.0).** It builds and passes the Steinberg validator, the in-process host harness and the engine tests on Windows (CI) and Linux.
-- **CPU.** Bending is about 5× cheaper than in 1.0.0: one-cent-bend callbacks are 0 over the deadline, where 1.0.0 missed every one. The engineering target (p99 ≤ 20% of the 48 kHz/512 deadline) is **not yet met** on the test machines (p99 13–52%).
-- **Host and listening.** FL Studio / Cubase checks and the owner's listening are **pending**.
+**Status (1.5.0): internal candidate, not released.** Builds, engine tests, the Steinberg validator and the in-process harnesses pass on Windows (CI) and Linux. FL Studio checks (including the high-tone regression run) and the owner's listening are **pending**. See `docs/v1.5.0/REPORT.md` and `docs/v1.5.0/HOST_CHECKS.md`.
 
-Details are in `docs/v1.1.0/REPORT.md`. The checklist is `docs/v1.1.0/HOST_CHECKS.md`.
+### What's new in 1.5.0
 
-### What's new in 1.1.0
-
-- **Much lower CPU while bending:** all spectral regions are synthesised through a few shared transforms instead of one transform each. Pitch, formant and latency behaviour are unchanged.
-- **Phase fix:** a stale-phasor error in the 1.0.0 synthesis is fixed, and the return to 0 st is smoother.
-- **IN/OUT off:** no more dark rectangle around the button.
-- **FORMANT lever:** one pivot, a straight lever, clearly left (HOLD) or right (FOLLOW).
-- **Installer:** 1.1.0 installs over 1.0.0 in place, keeping the same `Cry.vst3`, plug-in identity and projects. If a DAW has Cry open, it asks you to close it rather than half-replacing it.
+- **Safety:** Cry now writes every output sample on every call and validates each block before handing it to the host; at exactly 0 st it passes the input through a fixed, verified path.
+- **HOLD sounds closer to the held body:** the formant correction no longer brightens the 1–2.5 kHz range on octave-down material.
+- **MIX** trim screw under FORMANT: turn left for dry, right for wet (default 100 %). Old projects open at 100 %.
+- **Right-click any control** for your DAW's own parameter menu (automation, type-in, reset).
+- **PITCH moves in single cents:** slow drags step 0.01 st, fast drags cover the range; Shift = coarse, Ctrl/Alt = exact 1 cent/pixel; wheel 10 cents (Shift 1 st, Ctrl/Alt 1 cent); after a click, arrow keys 1 cent.
+- **FORMANT lever** now points clearly toward FOLLOW.
+- Latency is 6167 samples at 44.1/48 kHz (hosts compensate automatically).
 
 ## Download (Windows 64-bit)
 
-**`Cry-v1.1.0-Windows-x64-Setup.exe`**: from the CI run's artifact **Cry-v1.1.0-Windows-x64** (job *Windows x64*), or from the release once it is published. It comes with a `.sha256` file. The installer puts `Cry.vst3` into `C:\Program Files\Common Files\VST3`, replacing 1.0.0 in place. Rescan plug-ins in your DAW. Uninstall it from *Apps & features*.
+**`Cry-v1.5.0-Windows-x64-Setup.exe`** from the CI run's artifact (job *Windows x64*), with a `.sha256` file. It installs `Cry.vst3` into `C:\Program Files\Common Files\VST3`, replacing an older Cry in place. Rescan plug-ins in your DAW.
 
 ## Controls
 
-- **PITCH**: drag up/down (Shift or Ctrl: fine), mouse wheel (1 st, fine 0.1 st), double-click: 0 st. Host automation is sample-accurate.
+- **PITCH**: drag up/down, mouse wheel, double-click or Home: 0 st, right-click: host menu. Host automation is sample-accurate.
 - **FORMANT**: click the toggle. Lever left = HOLD, right = FOLLOW (default).
+- **MIX**: drag the screw up/down or use the wheel; double-click: 100 %.
 - **IN/OUT**: click the button. LED lit = IN. OUT keeps the reported latency, so the track stays in time.
 
 ## Build it yourself
