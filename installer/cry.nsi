@@ -97,7 +97,7 @@ Section "Cry VST3" SecMain
     ClearErrors
     Rename "$INSTDIR\Cry.vst3" "$INSTDIR\Cry.vst3.old"
     ${If} ${Errors}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION /SD IDCANCEL "Cry.vst3 is in use. Close every DAW or plug-in scanner that has Cry loaded, then click Retry.$\r$\n$\r$\nCancel leaves the installed Cry unchanged." IDRETRY retry
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Cry.vst3 is in use. Close every DAW or plug-in scanner that has Cry loaded, then click Retry.$\r$\n$\r$\nCancel leaves the installed Cry unchanged." /SD IDCANCEL IDRETRY retry
       RMDir /r "$INSTDIR\Cry.vst3.new"
       Abort "Cry.vst3 is in use; the installed version was left unchanged."
     ${EndIf}

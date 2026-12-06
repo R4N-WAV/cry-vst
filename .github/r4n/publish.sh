@@ -42,7 +42,10 @@ fi
 src_version=$(python3 -c 'import re,sys; m=re.search(sys.argv[1], open(sys.argv[2], encoding="utf-8").read(), re.M); print(m.group(1) if m else "")' "$VERSION_REGEX" "$VERSION_FILE")
 [ "$src_version" = "$version" ] || { echo "::error::$tag does not match the source version '$src_version' in $VERSION_FILE"; exit 1; }
 # an existing tag must point at the commit that was just built
-existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null || true)
+existing=""
+if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+  existing=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+fi
 if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
   echo "::error::tag $tag already points at $existing, not at the built commit $GITHUB_SHA"; exit 1
 fi
