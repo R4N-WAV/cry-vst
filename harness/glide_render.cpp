@@ -91,6 +91,8 @@ void applySet(EngineConfig& c, const std::string& kv) {
     if (k == "timbreEdgeOct") { c.timbreEdgeOct = v; return; }
     if (k == "timbreSmoothSec") { c.timbreSmoothSec = v; return; }
     if (k == "timbrePeakRangeDb") { c.timbrePeakRangeDb = v; return; }
+    if (k == "timbreProminenceDb") { c.timbreProminenceDb = v; return; }
+    if (k == "timbreKneeDb") { c.timbreKneeDb = v; return; }
     if (k == "timbrePruneDb") { c.timbrePruneDb = v; return; }
     if (k == "timbreDetrend") { c.timbreDetrend = v != 0; return; }
     if (k == "dormantFrames") { c.dormantFrames = int(v); return; }

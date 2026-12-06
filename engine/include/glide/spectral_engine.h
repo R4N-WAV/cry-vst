@@ -71,7 +71,7 @@ struct EngineConfig {
     double onsetRefractorySec = 0.06;
 
     // Timbre law (§5)
-    double timbreMaxDb = 9.0;        // g (v1.5.0: 9; v1.1.0: 6)
+    double timbreMaxDb = 15.0;       // g (v1.6.0: 15 with a soft knee; v1.5.0: 9; v1.1.0: 6)
     double timbreKnotsPerOctave = 24.0;   // v1.5.0: 24 (estimator 1); v1.1.0: 6
     double timbreLambda = 0.01;      // curvature penalty after weight normalization (swept: 1, 0.1, 0.01)
     double timbreEps = 1e-3;         // temporal regularization
@@ -86,7 +86,9 @@ struct EngineConfig {
     int timbreEstimator = 1;           // v1.5.0 default; 0 reproduces v1.1.0
     double timbreEdgeOct = 0.33;
     double timbreSmoothSec = 0.7;
-    double timbrePeakRangeDb = 30.0;   // peaks used: within this range of the frame's strongest
+    double timbrePeakRangeDb = 60.0;   // peaks used: within this range of the frame's strongest (v1.5.0: 30)
+    double timbreProminenceDb = 20.0;  // v1.6.0: a peak must stand this far above its flanking spectral minima (0: off, v1.5.0)
+    double timbreKneeDb = 3.0;         // v1.6.0: soft knee half-width at the correction cap (0: hard clamp, v1.5.0)
     double timbrePruneDb = 0.0;        // >0: drop peaks this far below the line through their neighbours
     // v1.5.0 experiment: remove the excitation's broad spectral tilt (weighted straight-line fit of
     // ln-amplitude over log2 frequency through the frame's reliable peaks) from the envelope, so the Hold
@@ -254,7 +256,7 @@ private:
     // scratch
     std::vector<cd> work_, grain_;
     std::vector<double> power_;
-    std::vector<Peak> peaks_;
+    std::vector<Peak> peaks_, envPeaks_;
     std::vector<int> owner_;
     std::vector<std::tuple<double, int, int>> pairs_;
     std::vector<double> envGridX_;

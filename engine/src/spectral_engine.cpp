@@ -93,7 +93,7 @@ void SpectralEngine::prepare(double sampleRate, int maxChannels, const EngineCon
     work_.assign(N_, cd());
     grain_.assign(N_, cd());
     power_.assign(half_ + 1, 0.0);
-    peaks_.reserve(half_);
+    peaks_.reserve(half_); envPeaks_.reserve(half_);
     owner_.assign(half_ + 1, -1);
     pairs_.reserve(size_t(cfg_.maxPeaks) * maxTracks);
 
@@ -594,7 +594,29 @@ void SpectralEngine::analyze(int64_t m) {
         rs.resize(w);
     }
 
-    if (cfg_.timbreEstimator == 1) peakEnvelope(fr, peaks_);
+    if (cfg_.timbreEstimator == 1) {
+        // v1.6.0: the envelope reaches timbrePeakRangeDb (60 dB) below the strongest peak, so rolled-off
+        // vowels and strings keep their upper formants, but only through *prominent* peaks: a peak must
+        // stand timbreProminenceDb above the higher of the two spectral minima separating it from its
+        // neighbouring peaks.  Stationary noise floors (bow, breath) form shallow bumps and never pass;
+        // resolved partials do.  peaks_ is sorted by bin.
+        envPeaks_.clear();
+        const bool prom = cfg_.timbreProminenceDb > 0.0;
+        const double promRatio = std::pow(10.0, cfg_.timbreProminenceDb / 10.0);
+        for (size_t i = 0; i < peaks_.size(); ++i) {
+            const Peak& p = peaks_[i];
+            if (prom) {
+                const int lo = i > 0 ? peaks_[i - 1].k : std::max(1, p.k - 64);
+                const int hi = i + 1 < peaks_.size() ? peaks_[i + 1].k : std::min(half_ - 1, p.k + 64);
+                double vl = power_[p.k], vr = power_[p.k];
+                for (int k = lo; k < p.k; ++k) vl = std::min(vl, power_[k]);
+                for (int k = p.k + 1; k <= hi; ++k) vr = std::min(vr, power_[k]);
+                if (power_[p.k] < promRatio * std::max(vl, vr)) continue;
+            }
+            envPeaks_.push_back(p);
+        }
+        peakEnvelope(fr, envPeaks_);
+    }
     else fitEnvelope(fr, peaks_);
     if (cfg_.timbreDetrend && !peaks_.empty()) detrendEnvelope(fr, peaks_);
 
@@ -749,6 +771,14 @@ void SpectralEngine::detrendEnvelope(Frame& fr, const std::vector<Peak>& peaks) 
     for (size_t k = 0; k < envGridX_.size(); ++k) fr.envH[k] -= slope * envGridX_[k];
 }
 
+// Symmetric limiter with a quadratic soft knee of half-width k around the cap c (k = 0: hard clamp).
+static double softClamp(double x, double c, double k) {
+    const double a = std::abs(x);
+    if (k <= 0.0 || a <= c - k) return std::clamp(x, -c, c);
+    const double y = a >= c + k ? c : a - (a - (c - k)) * (a - (c - k)) / (4.0 * k);
+    return x < 0 ? -y : y;
+}
+
 double SpectralEngine::envAt(const Frame& fr, double hz) const {
     const size_t K = envGridX_.size();
     const double x0 = envGridX_.front();
@@ -881,6 +911,7 @@ void SpectralEngine::synthesize(int64_t m) {
     const double q = qRing_[c & Rmask_];
     const bool frameConst = cfg_.kernel == Kernel::FrameConstant;
     const double gLn = cfg_.timbreMaxDb * std::log(10.0) / 20.0;
+    const double kneeLn = cfg_.timbreKneeDb * std::log(10.0) / 20.0;
     const double maxStep = cfg_.timbreSlewDbPerSec * H_ / F_ * std::log(10.0) / 20.0;
 
     bool identity = fr.silent;
@@ -896,7 +927,7 @@ void SpectralEngine::synthesize(int64_t m) {
                 const double cs = confidenceAt(fr, f) / cfg_.timbreWref;
                 const double cdst = confidenceAt(fr, rc * f) / cfg_.timbreWref;
                 const double conf = std::min({1.0, cs, cdst});
-                const double dB = std::clamp(envAt(fr, rc * f) - envAt(fr, f), -gLn, gLn);
+                const double dB = softClamp(envAt(fr, rc * f) - envAt(fr, f), gLn, kneeLn);
                 target = q * conf * dB;
             }
             if (t.gainLog != target) {
