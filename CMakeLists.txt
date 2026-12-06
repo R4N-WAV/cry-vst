@@ -15,20 +15,33 @@ option(GLIDE_BUILD_PLUGIN "Build the VST3 plug-in (needs the VST3 SDK)" OFF)
 option(GLIDE_BUILD_TOOLS "Build render harness and tests" ON)
 set(GLIDE_VST3_SDK "" CACHE PATH "Path to the VST3 SDK root")
 
-add_library(glide_engine STATIC
+set(GLIDE_ENGINE_SOURCES
   engine/src/automation.cpp
   engine/src/draw_curve.cpp
   engine/src/fft.cpp
   engine/src/spectral_engine.cpp
   engine/src/glide_processor.cpp
+  engine/src/voicing.cpp
+  engine/src/output_guard.cpp
   engine/src/wav_io.cpp
 )
-target_include_directories(glide_engine PUBLIC engine/include)
-if(MSVC)
-  target_compile_options(glide_engine PRIVATE /W4 /fp:precise)
-else()
-  target_compile_options(glide_engine PRIVATE -Wall -Wextra -fno-fast-math)
-endif()
+function(glide_engine_flags tgt)
+  target_include_directories(${tgt} PUBLIC engine/include)
+  if(MSVC)
+    target_compile_options(${tgt} PRIVATE /W4 /fp:precise)
+  else()
+    target_compile_options(${tgt} PRIVATE -Wall -Wextra -fno-fast-math)
+    # the output guard's finite checks must never be optimised away
+    set_source_files_properties(engine/src/output_guard.cpp TARGET_DIRECTORY ${tgt} PROPERTIES
+      COMPILE_OPTIONS "-fno-finite-math-only;-fno-fast-math")
+  endif()
+endfunction()
+add_library(glide_engine STATIC ${GLIDE_ENGINE_SOURCES})
+glide_engine_flags(glide_engine)
+# Diagnostic build of the same sources with fault-injection hooks (harness only; never in the plug-in).
+add_library(glide_engine_diag STATIC ${GLIDE_ENGINE_SOURCES})
+glide_engine_flags(glide_engine_diag)
+target_compile_definitions(glide_engine_diag PUBLIC GLIDE_FAULT_INJECTION=1)
 
 if(GLIDE_BUILD_TOOLS)
   add_executable(glide_render harness/glide_render.cpp harness/wsola_reference.cpp)
@@ -38,8 +51,11 @@ if(GLIDE_BUILD_TOOLS)
   add_executable(glide_tests tests/test_main.cpp)
   target_link_libraries(glide_tests PRIVATE glide_engine)
   target_include_directories(glide_tests PRIVATE harness)
+  add_executable(cry_tests_v150 tests/test_v150.cpp)
+  target_link_libraries(cry_tests_v150 PRIVATE glide_engine_diag)
   enable_testing()
   add_test(NAME glide_tests COMMAND glide_tests)
+  add_test(NAME cry_tests_v150 COMMAND cry_tests_v150)
 endif()
 
 if(GLIDE_BUILD_PLUGIN)

@@ -434,8 +434,12 @@ static void testProcessorContract() {
     gp.prepare(48000, 256, 2);
     const int L = gp.latencySamples();
     const int lo = gp.engine(Quality::Online).latencySamples(), hi = gp.engine(Quality::Max).latencySamples();
-    std::printf("  online L=%d, max L=%d, reported common L=%d (%.1f ms)\n", lo, hi, L, L / 48.0);
-    CHECK(L == std::max(lo, hi), "common latency");
+    std::printf("  online L=%d, max L=%d, core L=%d, reported common L=%d (%.1f ms)\n", lo, hi, gp.coreLatencySamples(), L, L / 48.0);
+    CHECK(gp.coreLatencySamples() == std::max(lo, hi), "common core latency");
+    CHECK(L == gp.coreLatencySamples() + gp.voicing().latencySamples(), "reported latency = core + voicing");
+    // v1.5.0: the neutral (development) core is exact delayed dry at unity; the product
+    // adds the faint base saturation there (deliberate revision of the v1.1.0 test).
+    gp.setNeutral(true);
     for (Quality q : {Quality::Online, Quality::Max}) {
         gp.setQuality(q); gp.reset();
         const size_t len = 30000;
@@ -450,8 +454,9 @@ static void testProcessorContract() {
             pos += n;
         }
         double err = 0; for (size_t i = L; i < len; ++i) err = std::max(err, double(std::abs(oa[i] - a[i - L])));
-        CHECK(err == 0.0, "quality %d unity delayed dry err %g", int(q), err);
+        CHECK(err == 0.0, "quality %d neutral unity delayed dry err %g", int(q), err);
     }
+    gp.setNeutral(false);
     gp.setQuality(Quality::Online);
     gp.setOffline(true);
     CHECK(gp.effectiveQuality() == Quality::Max, "offline forces Max");

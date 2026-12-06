@@ -131,6 +131,14 @@ public:
     void process(const double* const* in, double* const* out, int numChannels, int numSamples,
                  const double* pitchSt, const double* timbre);
 
+    // v1.5.0: the command has been exactly zero for long enough that the caller's output
+    // no longer uses this engine (settled-unity route). Put every track's translation
+    // phase and timbre gain at identity so grains synthesized from the next input sample
+    // on are exact identity frames; analysis history is kept (primed by real input).
+    void settleUnity();
+#ifdef GLIDE_FAULT_INJECTION
+    void debugCorruptState();   // diagnostic builds only: poison the phase state
+#endif
     // Track-phase oracle access for tests: frequency estimate history etc.
     int64_t samplesIn() const noexcept { return inCount_; }
 

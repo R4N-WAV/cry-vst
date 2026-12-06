@@ -177,6 +177,20 @@ void SpectralEngine::reset() {
     stats_ = EngineStats{};
 }
 
+void SpectralEngine::settleUnity() {
+    for (auto& t : tracks_) {
+        if (!t.inUse) continue;
+        t.d = 0.0; t.gainLog = 0.0; t.theta = 0.0; t.prevDelta = 0.0;
+    }
+    phi_ = 0.0;
+}
+
+#ifdef GLIDE_FAULT_INJECTION
+void SpectralEngine::debugCorruptState() {
+    for (auto& t : tracks_) if (t.inUse) { t.d = std::numeric_limits<double>::quiet_NaN(); t.gainLog = 1e300; }
+}
+#endif
+
 void SpectralEngine::ingest(const double* const* in, int nch, int i, double pSt, double q) {
     const int64_t n = inCount_;
     const int64_t s = n & Rmask_;
