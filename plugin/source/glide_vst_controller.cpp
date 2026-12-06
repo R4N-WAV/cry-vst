@@ -119,7 +119,43 @@ tresult PLUGIN_API GlideVstController::setComponentState(IBStream* state) {
     setParamNormalized(kTimbreId, st.timbre >= 0.5 ? 1.0 : 0.0);
     setParamNormalized(kBypassId, st.bypass);
     setParamNormalized(kMixId, st.mix);   // 1.0 for every pre-1.5.0 state
+    alignLag_ = st.alignLag; alignInv_ = st.alignInvert != 0; alignRate_ = st.alignRate;   // Preserve for pre-1.6.0 states
+    alignProposal_ = {};
     return kResultOk;
+}
+
+void GlideVstController::requestAlignAnalysis() {
+    if (IMessage* m = allocateMessage()) {
+        m->setMessageID(kMsgAlignAnalyze);
+        sendMessage(m);
+        m->release();
+    }
+}
+
+void GlideVstController::applyAlign(int lag, bool inv, double rate) {
+    if (IMessage* m = allocateMessage()) {
+        m->setMessageID(kMsgAlignSet);
+        m->getAttributes()->setInt("lag", lag);
+        m->getAttributes()->setInt("inv", inv ? 1 : 0);
+        m->getAttributes()->setFloat("rate", rate);
+        if (sendMessage(m) == kResultOk) { alignLag_ = lag; alignInv_ = inv; alignRate_ = rate; }
+        m->release();
+    }
+    if (FUnknownPtr<IComponentHandler2> h2(componentHandler); h2) h2->setDirty(true);   // stored with the project
+}
+
+tresult PLUGIN_API GlideVstController::notify(IMessage* message) {
+    if (message && std::strcmp(message->getMessageID(), kMsgAlignResult) == 0) {
+        auto* a = message->getAttributes();
+        int64 ok = 0, al = 0, lag = 0, inv = 0; double rate = 48000.0;
+        a->getInt("ok", ok); a->getInt("aligned", al); a->getInt("lag", lag); a->getInt("inv", inv); a->getFloat("rate", rate);
+        String128 t{};
+        a->getString("text", t, sizeof(t));
+        alignProposal_ = {ok != 0, al != 0, int(lag), inv != 0, rate, Cry::PitchText::utf16ToUtf8(reinterpret_cast<const char16_t*>(t)), true};
+        if (onAlignResult) onAlignResult();
+        return kResultOk;
+    }
+    return EditController::notify(message);
 }
 
 // Controller state: the instance's theme (view only, does not affect sound).

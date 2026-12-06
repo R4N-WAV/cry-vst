@@ -1,4 +1,5 @@
 #include "cry_editor.h"
+#include "glide/input_align.h"
 #include "cry_layout.h"
 #include "cry_pitch_text.h"
 #include "cry_theme.h"
@@ -416,6 +417,10 @@ bool PLUGIN_API CryEditor::open(void* parent, const PlatformType& platformType) 
 #else
     frame->open(parent, platformType);
 #endif
+    controller_->onAlignResult = [this]() {
+        const auto& p = controller_->alignProposal();
+        showMessage(p.ok ? "Input check: " + p.text + " (IN/OUT menu: Apply)" : "Input check: " + p.text, 330);
+    };
     timer_ = makeOwned<CVSTGUITimer>([this](CVSTGUITimer*) { refresh(); }, 30);
     refresh();
     return true;
@@ -423,6 +428,7 @@ bool PLUGIN_API CryEditor::open(void* parent, const PlatformType& platformType) 
 
 void PLUGIN_API CryEditor::close() {
     timer_ = nullptr;
+    controller_->onAlignResult = nullptr;
     if (frame) {
         if (textEdit_) { frame->removeView(textEdit_); textEdit_ = nullptr; }
         frame->unregisterKeyboardHook(this);
@@ -468,6 +474,8 @@ void CryEditor::showReadout(bool withLane) {
         std::snprintf(b, sizeof b, "  lane %.4f %%", n * 100.0);
         t += b;
     }
+    const int cx = Cry::Layout::kKnobCenter[0];
+    if (readout_->getViewSize().getWidth() != 140) { frame->invalid(); readout_->setViewSize(CRect(cx - 70, Cry::Layout::kKnobRect[3] + 2, cx + 70, Cry::Layout::kKnobRect[3] + 18)); }
     readout_->setText(t.c_str());
     readout_->setVisible(true);
     readout_->invalid();
@@ -503,7 +511,8 @@ public:
     ~PitchMenuTarget() override { ed_->release(); }
     tresult PLUGIN_API executeMenuItem(int32 tag) override {
         if (!ed_->isOpen()) return kResultFalse;
-        if (tag == 1) ed_->startTextEntry(knob_);
+        if (tag >= 11 && tag <= 13) ed_->inputAction(tag);
+        else if (tag == 1) ed_->startTextEntry(knob_);
         else if (tag == 2) ed_->copyClipValue(false);
         else if (tag == 3) ed_->copyClipValue(true);
         return kResultOk;
@@ -534,6 +543,55 @@ void CryEditor::addPitchItems(Vst::IContextMenu* menu, CControl* knob) {
     target->release();   // the menu holds its own references
 }
 
+std::string CryEditor::inputItemLabel(int tag) const {
+    const auto& p = controller_->alignProposal();
+    const glide::AlignSetting applied{controller_->alignLag(), controller_->alignInvert()};
+    if (tag == 11) return "Check stereo input alignment...";
+    if (tag == 12 && p.valid && p.ok && !(applied == glide::AlignSetting{p.lag, p.inv})) return "Apply input repair: " + p.text;
+    if (tag == 13 && applied.active()) return "Reset input to Preserve (now: " + glide::describeAlignment(applied, controller_->alignRate()) + ")";
+    return {};
+}
+
+void CryEditor::inputAction(int tag) {
+    if (tag == 11) { controller_->requestAlignAnalysis(); controller_->noteUiEvent(kBypassId, "align-check"); return; }
+    const auto& p = controller_->alignProposal();
+    if (tag == 12 && p.valid && p.ok) {
+        controller_->applyAlign(p.lag, p.inv, p.rate);
+        controller_->noteUiEvent(kBypassId, "align-apply");
+        showMessage("Input repair on: " + p.text);
+    } else if (tag == 13) {
+        controller_->applyAlign(0, false, controller_->alignRate());
+        controller_->noteUiEvent(kBypassId, "align-reset");
+        showMessage("Input: Preserve (unchanged)");
+    }
+}
+
+void CryEditor::addInputItems(Vst::IContextMenu* menu) {
+    auto* target = new PitchMenuTarget(this, nullptr);
+    Vst::IContextMenu::Item it{};
+    it.flags = Vst::IContextMenu::Item::kIsSeparator; it.tag = 0; setName(it, "");
+    menu->addItem(it, target);
+    it.flags = 0;
+    for (int tag : {11, 12, 13}) {
+        const std::string l = inputItemLabel(tag);
+        if (l.empty()) continue;
+        it.tag = tag; setName(it, l);
+        menu->addItem(it, target);
+    }
+    target->release();
+}
+
+void CryEditor::showMessage(const std::string& text, int ticks) {
+    if (!frame || !readout_) return;
+    const int cx = Cry::Layout::kKnobCenter[0];
+    readout_->setViewSize(CRect(cx - 230, Cry::Layout::kKnobRect[3] + 2, cx + 230, Cry::Layout::kKnobRect[3] + 18));
+    readout_->setText(text.c_str());
+    readout_->setVisible(true);
+    readout_->invalid();
+    frame->invalid();
+    readoutTicks_ = ticks;
+}
+
 double CryEditor::paramNormalized(Vst::ParamID id) const { return controller_->getParamNormalized(id); }
 void CryEditor::beginGesture(Vst::ParamID id) { controller_->beginEdit(id); }
 void CryEditor::perform(Vst::ParamID id, double n) {
@@ -560,6 +618,7 @@ void CryEditor::openContextMenu(CControl* control, CPoint where) {
         Vst::ParamID pid = id;
         if (Vst::IContextMenu* menu = h3->createContextMenu(this, &pid)) {
             if (id == kPitchId) addPitchItems(menu, control);   // v1.6.0: exact semitone entry beside the host's own items
+            if (id == kBypassId) addInputItems(menu);           // v1.6.0: confirmed input repair (default Preserve)
             CPoint p = where;
             frame->getTransform().transform(p);   // view coordinates, as VSTGUI's VST3Editor does
             controller_->noteUiEvent(id, "host-menu");
@@ -582,6 +641,15 @@ void CryEditor::openContextMenu(CControl* control, CPoint where) {
             auto* cp = new CCommandMenuItem(CCommandMenuItem::Desc(clipItemLabel(st, k == 1).c_str()));
             cp->setActions([this, k](CCommandMenuItem*) { copyClipValue(k == 1); });
             m->addEntry(cp);
+        }
+    }
+    if (id == kBypassId) {
+        for (int tag : {11, 12, 13}) {
+            const std::string l = inputItemLabel(tag);
+            if (l.empty()) continue;
+            auto* ia = new CCommandMenuItem(CCommandMenuItem::Desc(l.c_str()));
+            ia->setActions([this, tag](CCommandMenuItem*) { inputAction(tag); });
+            m->addEntry(ia);
         }
     }
     auto* reset = new CCommandMenuItem(CCommandMenuItem::Desc("Reset to default"));

@@ -19,6 +19,7 @@ set(GLIDE_ENGINE_SOURCES
   engine/src/automation.cpp
   engine/src/draw_curve.cpp
   engine/src/fft.cpp
+  engine/src/input_align.cpp
   engine/src/spectral_engine.cpp
   engine/src/glide_processor.cpp
   engine/src/voicing.cpp

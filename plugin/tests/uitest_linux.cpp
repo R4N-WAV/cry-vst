@@ -259,7 +259,20 @@ int main(int argc, char** argv) {
             CHECK(r == kResultOk && h.performs() == 0 && ctrl->getParamNormalized(0) == 5.0 / 12.0, "'Copy ... clip value 0-1' runs, changes no parameter");
         }
         for (auto& it : h.menu.items) if (it.target) it.target->release();
-        // items appear on PITCH only
+        // IN/OUT: the v1.6.0 input-alignment check (Apply/Reset appear only with a proposal / an applied repair)
+        h.menu = MenuLog{}; h.edits.clear();
+        ui.click(ox + kButtonCenter[0], oy + kButtonCenter[1], 3);
+        frame.pump(dpy, 0.15);
+        MenuItemLog* chk = find("Check stereo input alignment");
+        CHECK(chk && !find("Apply input repair") && !find("Reset input to Preserve"), "IN/OUT host menu: '%s' (no Apply/Reset before a proposal)", chk ? chk->name.c_str() : "-");
+        if (chk) {
+            const tresult r = chk->target->executeMenuItem(chk->tag);
+            frame.pump(dpy, 0.2);
+            if (!shots.empty()) { std::string cmd = "import -window root '" + shots + "/inout_check_message.png'"; std::system(cmd.c_str()); }
+            CHECK(r == kResultOk && h.performs() == 0, "'Check stereo input alignment...' runs the estimator, changes no parameter");
+        }
+        for (auto& it : h.menu.items) if (it.target) it.target->release();
+        // MIX keeps the host's items only
         h.menu = MenuLog{};
         ui.click(ox + kMixCenter[0], oy + kMixCenter[1], 3);
         frame.pump(dpy, 0.15);

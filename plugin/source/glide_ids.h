@@ -32,6 +32,10 @@ constexpr int kStatusBitsCount = 5;
 
 inline constexpr const char* kMsgCurve = "glide.curve";
 inline constexpr const char* kMsgCurveAttr = "data";
+// v1.6.0 confirmed input repair (controller <-> processor)
+inline constexpr const char* kMsgAlignAnalyze = "cry.align.analyze";   // controller -> processor
+inline constexpr const char* kMsgAlignResult = "cry.align.result";     // processor -> controller: ok, aligned, lag, inv, rate, text
+inline constexpr const char* kMsgAlignSet = "cry.align.set";           // controller -> processor: lag, inv, rate (0/0: Preserve)
 
 // Cry's pitch range: +-12 semitones.  One canonical conversion (cry_pitch_text.h) for controller, editor
 // and processor: p = 24 n - 12 st.

@@ -38,6 +38,8 @@ void GlideProcessor::prepare(double sampleRate, int maxBlock, int channels) {
         pad_[i] = coreLatency_ - L[i];
         padRing_[i].assign(channels_, std::vector<double>(size_t(pad_[i]) + 1, 0.0));
     }
+    alignMaxLag_ = int(std::ceil(0.002 * sampleRate));
+    aligner_.prepare(sampleRate, alignMaxLag_);
     voicing_.prepare(sampleRate, channels_, maxBlock_);
     voicing_.setTaps(taps_);
     voiceLatency_ = voicing_.latencySamples();
@@ -99,6 +101,8 @@ void GlideProcessor::reset() {
     routeGain_ = unityRouteOn_ ? 1.0 : 0.0; routeFull_ = 0;
     voicing_.reset();
     guard_.reset();
+    aligner_.reset();
+    alignQuiet_ = aligner_.active() ? 0 : INT64_MAX / 4;
     mixSm_ = 1.0; mixInit_ = false;
     jump_ = false;
     active_ = int(effectiveQuality());
@@ -209,6 +213,13 @@ void GlideProcessor::processChunk(const double* const* in, double* const* out, i
             const double v = c < nch && in[c] ? in[c][i] : 0.0;
             bufIn_[c][i] = std::isfinite(v) ? v : 0.0;
         }
+    // 1b. confirmed input repair (wet path only; the guard's dry copy above stays original)
+    if (channels_ >= 2 && aligner_.active()) {
+        aligner_.process(bufIn_[0].data(), bufIn_[1].data(), n);
+        alignQuiet_ = 0;
+    } else if (alignQuiet_ < INT64_MAX / 4) alignQuiet_ += n;
+    // the guard's unity oracle is the original input: compare only once repaired samples have left the pipeline
+    const bool oracleValid = alignQuiet_ > int64_t(latency_ + maxBlock_);
     if (record) {
         for (int i = 0; i < n; ++i) {
             const size_t s = size_t((histPos_ + i) % histLen_);
@@ -267,7 +278,7 @@ void GlideProcessor::processChunk(const double* const* in, double* const* out, i
         }
         uBuf_[i] = j >= 0 ? std::min(1.0, std::abs(cmdRing_[size_t(j % cmdLen_)]) / 12.0) : 0.0;
         // the guard compares against its unity oracle only where everything upstream is settled
-        unityBuf_[i] = (routeGain_ == 1.0 && routeFull_ > voiceLatency_ + 64) ? 1 : 0;
+        unityBuf_[i] = (oracleValid && routeGain_ == 1.0 && routeFull_ > voiceLatency_ + 64) ? 1 : 0;
     }
 
     // 4. voicing (or a pure Lv delay for the neutral development core)

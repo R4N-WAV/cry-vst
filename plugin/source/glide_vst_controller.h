@@ -56,7 +56,21 @@ public:
     const char* lastUiEvent() const { return lastUiEvent_; }
     Steinberg::Vst::ParamID lastUiParam() const { return lastUiParam_; }
 
+    // v1.6.0 confirmed input repair (default Preserve).  The processor estimates on request; the user
+    // applies or resets.  Result text arrives asynchronously (onAlignResult).
+    struct AlignInfo { bool ok = false, aligned = false; int lag = 0; bool inv = false; double rate = 48000.0; std::string text; bool valid = false; };
+    void requestAlignAnalysis();
+    void applyAlign(int lag, bool inv, double rate);   // (0, false): Preserve
+    const AlignInfo& alignProposal() const { return alignProposal_; }
+    int alignLag() const { return alignLag_; }
+    bool alignInvert() const { return alignInv_; }
+    double alignRate() const { return alignRate_; }
+    std::function<void()> onAlignResult;
+    Steinberg::tresult PLUGIN_API notify(Steinberg::Vst::IMessage* message) override;
+
 private:
+    AlignInfo alignProposal_;
+    int alignLag_ = 0; bool alignInv_ = false; double alignRate_ = 48000.0;
     const char* lastUiEvent_ = "";
     Steinberg::Vst::ParamID lastUiParam_ = 0;
     int latency_ = 0;

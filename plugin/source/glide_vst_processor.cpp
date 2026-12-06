@@ -1,4 +1,5 @@
 #include "glide_vst_processor.h"
+#include "glide/input_align.h"
 #include "glide/pitch_math.h"
 #include "glide_ids.h"
 #include "glide_state.h"
@@ -74,6 +75,12 @@ tresult PLUGIN_API GlideVstProcessor::setActive(TBool state) {
         zeros32_.assign(maxBlock_, 0.f); zeros64_.assign(maxBlock_, 0.0);
         drawClock_.reset();
         havePpq_ = false;
+        // ~1.4 s capture ring for the input-alignment estimator (power of two)
+        size_t len = 1; while (len < size_t(1.4 * sampleRate_)) len <<= 1;
+        for (auto& r : cap_) { std::vector<std::atomic<float>> v(len); for (auto& a : v) a.store(0.f, std::memory_order_relaxed); r.swap(v); }
+        capMask_ = len - 1; capWrite_.store(0);
+        applyAlignSetting();
+        engine_.reset();
     }
     reclaimRetired();
     return AudioEffect::setActive(state);
@@ -111,8 +118,70 @@ void GlideVstProcessor::reclaimRetired() {
     for (auto& r : retired_) delete r.exchange(nullptr);
 }
 
+void GlideVstProcessor::applyAlignSetting() {
+    const double rate = alignRateShared_.load();
+    glide::AlignSetting a;
+    a.lag = int(std::lround(alignLagShared_.load() * sampleRate_ / (rate > 0 ? rate : sampleRate_)));
+    a.lag = std::clamp(a.lag, -engine_.maxAlignLag(), engine_.maxAlignLag());
+    a.invertR = alignInvShared_.load() != 0;
+    engine_.setInputAlign(a);
+}
+
+template <typename T>
+void GlideVstProcessor::captureInput(const T* const* ip, int nch, int n) {
+    if (capMask_ == 0 || nch < 2) return;
+    int64_t w = capWrite_.load(std::memory_order_relaxed);
+    for (int i = 0; i < n; ++i, ++w) {
+        cap_[0][size_t(w) & capMask_].store(float(ip[0][i]), std::memory_order_relaxed);
+        cap_[1][size_t(w) & capMask_].store(float(ip[1][i]), std::memory_order_relaxed);
+    }
+    capWrite_.store(w, std::memory_order_release);
+}
+
 tresult PLUGIN_API GlideVstProcessor::notify(IMessage* message) {
     if (!message) return kInvalidArgument;
+    if (std::strcmp(message->getMessageID(), kMsgAlignAnalyze) == 0) {
+        // Estimate on a bounded copy of the last ~0.9 s of input (never on the audio thread).
+        glide::AlignProposal pr;
+        const size_t need = size_t(0.9 * sampleRate_);
+        std::vector<float> l(need), r(need);
+        bool okCopy = false;
+        for (int attempt = 0; attempt < 3 && !okCopy; ++attempt) {
+            const int64_t end = capWrite_.load(std::memory_order_acquire);
+            if (capMask_ == 0 || end < int64_t(need)) break;
+            for (size_t i = 0; i < need; ++i) {
+                const size_t k = size_t(end - int64_t(need) + int64_t(i)) & capMask_;
+                l[i] = cap_[0][k].load(std::memory_order_relaxed); r[i] = cap_[1][k].load(std::memory_order_relaxed);
+            }
+            // the copy is valid if the writer did not lap the oldest copied sample meanwhile
+            okCopy = capWrite_.load(std::memory_order_acquire) - end < int64_t(capMask_ + 1 - need);
+        }
+        if (channels_ < 2) pr.reason = "mono input: nothing to align";
+        else if (!okCopy) pr.reason = "not enough audio yet: play about 1 s of the source, then check again";
+        else pr = glide::estimateAlignment(l.data(), r.data(), need, sampleRate_);
+        if (IMessage* m = allocateMessage()) {
+            m->setMessageID(kMsgAlignResult);
+            auto* a = m->getAttributes();
+            a->setInt("ok", pr.ok ? 1 : 0); a->setInt("aligned", pr.alreadyAligned ? 1 : 0);
+            a->setInt("lag", pr.setting.lag); a->setInt("inv", pr.setting.invertR ? 1 : 0);
+            a->setFloat("rate", sampleRate_);
+            Vst::String128 t{}; Cry::PitchText::utf8ToUtf16(pr.reason, reinterpret_cast<char16_t*>(t), 128);
+            a->setString("text", t);
+            sendMessage(m);
+            m->release();
+        }
+        return kResultOk;
+    }
+    if (std::strcmp(message->getMessageID(), kMsgAlignSet) == 0) {
+        int64 lag = 0, inv = 0; double rate = sampleRate_;
+        auto* a = message->getAttributes();
+        if (a->getInt("lag", lag) != kResultOk || a->getInt("inv", inv) != kResultOk) return kInvalidArgument;
+        a->getFloat("rate", rate);
+        if (std::abs(lag) > 4096 || !(rate >= 8000.0 && rate <= 1536000.0)) return kInvalidArgument;
+        alignLagShared_ = int(lag); alignInvShared_ = inv ? 1 : 0; alignRateShared_ = rate;
+        alignDirty_ = true;
+        return kResultOk;
+    }
     if (std::strcmp(message->getMessageID(), kMsgCurve) == 0) {
         const void* data = nullptr; uint32 size = 0;
         if (message->getAttributes()->getBinary(kMsgCurveAttr, data, size) == kResultOk && data) {
@@ -133,6 +202,7 @@ tresult PLUGIN_API GlideVstProcessor::setState(IBStream* state) {
     pitchNormShared_ = st.pitchNorm; timbreShared_ = st.timbre; mixShared_ = st.mix;
     modeShared_ = 0; bypassShared_ = st.bypass; qualityShared_ = 1;   // Cry: DAW source, Max quality
     stateCurve_ = st.curve;
+    alignLagShared_ = st.alignLag; alignInvShared_ = st.alignInvert; alignRateShared_ = st.alignRate; alignDirty_ = true;
     publishCurve(new glide::DrawCurve(st.curve));
     stateDirty_ = true;   // applied on the audio thread at the next process call
     return kResultOk;
@@ -143,6 +213,7 @@ tresult PLUGIN_API GlideVstProcessor::getState(IBStream* state) {
     st.pitchNorm = pitchNormShared_; st.timbre = timbreShared_; st.mix = mixShared_;
     st.mode = modeShared_; st.bypass = bypassShared_; st.quality = qualityShared_;
     st.curve = stateCurve_;
+    st.alignLag = alignLagShared_; st.alignInvert = alignInvShared_; st.alignRate = alignRateShared_;
     return st.write(state) ? kResultOk : kResultFalse;
 }
 
@@ -188,6 +259,7 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
         pitchLane_.reset(pitchNormShared_.load()); timbreLane_.reset(timbreShared_.load()); mixLane_.reset(mixShared_.load());
     }
 
+    if (alignDirty_.exchange(false)) applyAlignSetting();
     readParameters(data);
     engine_.setBypass(bypass_);
     engine_.setQuality(quality_ ? glide::Quality::Max : glide::Quality::Online);
@@ -272,6 +344,7 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
                 ip[c] = src ? src : zeros64_.data();
                 op[c] = (out.channelBuffers64 && out.channelBuffers64[c]) ? out.channelBuffers64[c] + done : nullptr;
             }
+            captureInput<double>(ip, nch, m);
             engine_.process<double>(ip, op, nch, m, cmdSt_.data(), timbreBuf_.data(), mixBuf_.data());
             for (int c = nch; c < outCh; ++c) if (out.channelBuffers64 && out.channelBuffers64[c]) std::fill(out.channelBuffers64[c] + done, out.channelBuffers64[c] + done + m, 0.0);
         } else {
@@ -281,6 +354,7 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
                 ip[c] = src ? src : zeros32_.data();
                 op[c] = (out.channelBuffers32 && out.channelBuffers32[c]) ? out.channelBuffers32[c] + done : nullptr;
             }
+            captureInput<float>(ip, nch, m);
             engine_.process<float>(ip, op, nch, m, cmdSt_.data(), timbreBuf_.data(), mixBuf_.data());
             for (int c = nch; c < outCh; ++c) if (out.channelBuffers32 && out.channelBuffers32[c]) std::fill(out.channelBuffers32[c] + done, out.channelBuffers32[c] + done + m, 0.f);
         }

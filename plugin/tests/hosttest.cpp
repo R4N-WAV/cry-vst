@@ -7,6 +7,9 @@
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/parameterchanges.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
+#include "public.sdk/source/vst/hosting/connectionproxy.h"
+#include "pluginterfaces/vst/ivstmessage.h"
+#include "base/source/fobject.h"
 #include "public.sdk/source/vst/hosting/processdata.h"
 #include "public.sdk/source/common/memorystream.h"
 #include "public.sdk/source/vst/moduleinfo/moduleinfoparser.h"
@@ -33,8 +36,32 @@ using namespace Steinberg::Vst;
 static int gFail = 0;
 #define CHECK(c, ...) do { if (!(c)) { ++gFail; std::printf("  FAIL: " __VA_ARGS__); std::printf("\n"); } else { std::printf("  ok: " __VA_ARGS__); std::printf("\n"); } } while (0)
 
+// Exposes the processor-side connection proxy so a test can listen to processor -> controller messages.
+struct TestProvider : PlugProvider {
+    using PlugProvider::PlugProvider;
+    IConnectionPoint* processorPeer() { return componentCP.get(); }
+};
+// Records messages the processor sends (v1.6.0 input-alignment results).
+class MsgCatcher : public IConnectionPoint, public FObject {
+public:
+    std::string id; int64 ok = -1, aligned = -1, lag = 0, inv = 0; std::string text;
+    tresult PLUGIN_API connect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API disconnect(IConnectionPoint*) override { return kResultOk; }
+    tresult PLUGIN_API notify(IMessage* m) override {
+        id = m->getMessageID();
+        auto* a = m->getAttributes();
+        a->getInt("ok", ok); a->getInt("aligned", aligned); a->getInt("lag", lag); a->getInt("inv", inv);
+        String128 t{}; a->getString("text", t, sizeof(t));
+        text.clear(); for (int i = 0; t[i] && i < 127; ++i) text.push_back(t[i] < 128 ? char(t[i]) : '?');
+        return kResultOk;
+    }
+    OBJ_METHODS(MsgCatcher, FObject)
+    DEFINE_INTERFACES DEF_INTERFACE(IConnectionPoint) END_DEFINE_INTERFACES(FObject)
+    REFCOUNT_METHODS(FObject)
+};
+
 struct Instance {
-    IPtr<PlugProvider> provider;
+    IPtr<TestProvider> provider;
     IPtr<IComponent> comp;
     FUnknownPtr<IAudioProcessor> proc;
     IPtr<IEditController> ctrl;
@@ -52,7 +79,7 @@ struct Instance {
     bool open(VST3::Hosting::Module::Ptr& module, int maxBlock, int32 mode, bool stereo = true) {
         auto factory = module->getFactory();
         for (auto& ci : factory.classInfos())
-            if (ci.category() == kVstAudioEffectClass) { provider = owned(new PlugProvider(factory, ci, true)); break; }
+            if (ci.category() == kVstAudioEffectClass) { provider = owned(new TestProvider(factory, ci, true)); break; }
         if (!provider || !provider->initialize()) return false;
         comp = provider->getComponentPtr();
         proc = FUnknownPtr<IAudioProcessor>(comp);
@@ -438,6 +465,75 @@ int main(int argc, char** argv) {
         const double f = fe + ((double(k) * sxy - sx * sy) / (double(k) * sxx - sx * sx)) / (2 * std::numbers::pi);
         CHECK(std::abs(f - 195.998) < 0.002, "220 Hz at typed -2 st renders %.4f Hz (target 195.998)", f);
         c.close(); a.close();
+    }
+
+    // ---- 10. v1.6.0 confirmed input repair: check -> proposal message -> apply -> state -> recall; old state = Preserve ----
+    std::printf("[input repair through the real messages and state]\n");
+    {
+        const size_t n = 48000 * 3;
+        std::vector<std::vector<float>> src(2, std::vector<float>(n)), bad(2, std::vector<float>(n));
+        uint32_t seed = 12345; auto rnd = [&]() { seed = seed * 1664525u + 1013904223u; return (double(seed >> 8) / double(1u << 24)) - 0.5; };
+        double ph = 0;
+        for (size_t i = 0; i < n; ++i) {
+            ph += 2 * std::numbers::pi * 196.0 / 48000.0;
+            double v = 0; for (int h = 1; h <= 16; ++h) v += std::sin(h * ph + 0.3 * h) / (h * 1.2);
+            src[0][i] = src[1][i] = float(0.1 * v + 0.06 * rnd());
+        }
+        for (size_t i = 0; i < n; ++i) { bad[0][i] = src[0][i]; bad[1][i] = i >= 7 ? -src[1][i - 7] : 0.f; }
+        Instance a; a.open(module, 512, kRealtime);
+        FUnknownPtr<IConnectionPoint> pcp(a.comp);
+        auto* catcher = new MsgCatcher;
+        CHECK(pcp && pcp->disconnect(a.provider->processorPeer()) == kResultOk && pcp->connect(catcher) == kResultOk, "listening to the processor's messages");
+        auto send = [&](const char* id, std::function<void(IAttributeList*)> fill) {
+            auto* m = new HostMessage; m->setMessageID(id); if (fill) fill(m->getAttributes()); const tresult r = pcp->notify(m); m->release(); return r; };
+        send(Glide::kMsgAlignAnalyze, nullptr);
+        CHECK(catcher->id == Glide::kMsgAlignResult && catcher->ok == 0, "check before any audio: no proposal ('%s')", catcher->text.c_str());
+        a.run(std::vector<std::vector<float>>{std::vector<float>(bad[0].begin(), bad[0].begin() + 48000), std::vector<float>(bad[1].begin(), bad[1].begin() + 48000)}, nullptr);
+        send(Glide::kMsgAlignAnalyze, nullptr);
+        CHECK(catcher->ok == 1 && catcher->lag == 7 && catcher->inv == 1, "R 7 samples late + inverted -> proposal lag %lld inv %lld: '%s'", (long long)catcher->lag, (long long)catcher->inv, catcher->text.c_str());
+        // Preserve until applied: output is the delayed original
+        Instance pz; pz.open(module, 512, kRealtime);
+        auto yp = pz.run(bad, nullptr);
+        double ep = 0; for (int c = 0; c < 2; ++c) for (size_t i = size_t(pz.latency); i < n; ++i) ep = std::max(ep, double(std::abs(yp[c][i] - bad[c][i - size_t(pz.latency)])));
+        CHECK(ep == 0.0, "default (Preserve): exact delayed original (err %g)", ep);
+        // apply on a fresh instance, render, then save and recall
+        Instance b; b.open(module, 512, kRealtime);
+        FUnknownPtr<IConnectionPoint> bcp(b.comp);
+        { auto* m = new HostMessage; m->setMessageID(Glide::kMsgAlignSet); m->getAttributes()->setInt("lag", 7); m->getAttributes()->setInt("inv", 1); m->getAttributes()->setFloat("rate", 48000.0);
+          CHECK(bcp->notify(m) == kResultOk, "apply message accepted"); m->release(); }
+        auto yb = b.run(bad, nullptr);
+        const size_t from = size_t(b.latency) + 4096;
+        double dlr = 0; for (size_t i = from; i < n; ++i) dlr = std::max(dlr, double(std::abs(yb[0][i] - yb[1][i])));
+        CHECK(dlr == 0.0 && b.latency == pz.latency, "applied: channels re-aligned exactly (max |L-R| %g), latency unchanged (%d)", dlr, b.latency);
+        auto* st = new MemoryStream; b.comp->getState(st); st->seek(0, IBStream::kIBSeekSet, nullptr);
+        Instance c; c.open(module, 512, kRealtime);
+        CHECK(c.comp->setState(st) == kResultOk, "v3 state with the repair loads");
+        auto yc = c.run(bad, nullptr);
+        double rec = 0; for (int ch = 0; ch < 2; ++ch) for (size_t i = 0; i < n; ++i) rec = std::max(rec, double(std::abs(yc[ch][i] - yb[ch][i])));
+        CHECK(rec == 0.0, "recall: the reloaded instance renders bit-identically (max diff %g)", rec);
+        // MIX 0 is the original even with the repair stored
+        Instance d; d.open(module, 512, kRealtime); st->seek(0, IBStream::kIBSeekSet, nullptr); d.comp->setState(st);
+        auto yd = d.run(bad, [&](int64_t s0, int, ParameterChanges& ch) { if (s0 == 0) addPoint(ch, 5, 0, 0.0); });
+        double e0 = 0; for (int ch = 0; ch < 2; ++ch) for (size_t i = from; i < n; ++i) e0 = std::max(e0, double(std::abs(yd[ch][i] - bad[ch][i - size_t(d.latency)])));
+        CHECK(e0 == 0.0, "MIX 0 with a stored repair: exact original (err %g)", e0);
+        // a Cry 1.5.0 (v2) state loads as Preserve
+        auto* v2 = new MemoryStream;
+        { const uint32 magic = 0x53595243, ver = 2; const double pitch = 0.5, timbre = 0.0, mix = 1.0; const int32 mode = 0, byp = 0, qual = 1;
+          const auto blob = glide::DrawCurve::defaultCurve().serialize(); const uint32 bl = uint32(blob.size());
+          v2->write((void*)&magic, 4, nullptr); v2->write((void*)&ver, 4, nullptr); v2->write((void*)&pitch, 8, nullptr); v2->write((void*)&timbre, 8, nullptr);
+          v2->write((void*)&mode, 4, nullptr); v2->write((void*)&byp, 4, nullptr); v2->write((void*)&qual, 4, nullptr);
+          v2->write((void*)&bl, 4, nullptr); v2->write((void*)blob.data(), int32(bl), nullptr); v2->write((void*)&mix, 8, nullptr); }
+        v2->seek(0, IBStream::kIBSeekSet, nullptr);
+        Instance e; e.open(module, 512, kRealtime);
+        CHECK(e.comp->setState(v2) == kResultOk, "Cry 1.5.0 (v2) state loads");
+        auto ye = e.run(bad, nullptr);
+        double ee = 0; for (int ch = 0; ch < 2; ++ch) for (size_t i = size_t(e.latency); i < n; ++i) ee = std::max(ee, double(std::abs(ye[ch][i] - bad[ch][i - size_t(e.latency)])));
+        CHECK(ee == 0.0, "1.5.0 state -> Preserve: exact delayed original (err %g)", ee);
+        auto* back = new MemoryStream; e.comp->getState(back); back->seek(0, IBStream::kIBSeekSet, nullptr);
+        Glide::ComponentState cs; CHECK(cs.read(back) && cs.alignLag == 0 && cs.alignInvert == 0, "re-saved as v3 with Preserve (lag %d, inv %d)", cs.alignLag, cs.alignInvert);
+        pcp->disconnect(catcher); catcher->release();
+        st->release(); v2->release(); back->release();
+        a.close(); pz.close(); b.close(); c.close(); d.close(); e.close();
     }
     std::printf("\n%s (%d failures)\n", gFail ? "FAILED" : "ALL PASSED", gFail);
     return gFail ? 1 : 0;

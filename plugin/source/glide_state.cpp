@@ -12,7 +12,7 @@ bool ComponentState::write(IBStream* s) const {
     return w.writeInt32u(kMagic) && w.writeInt32u(kVersion) && w.writeDouble(pitchNorm) && w.writeDouble(timbre) &&
            w.writeInt32(mode) && w.writeInt32(bypass) && w.writeInt32(quality) &&
            w.writeInt32u(uint32(blob.size())) && (blob.empty() || w.writeRaw(blob.data(), int32(blob.size())) == int32(blob.size())) &&
-           w.writeDouble(mix);
+           w.writeDouble(mix) && w.writeInt32(alignLag) && w.writeInt32(alignInvert) && w.writeDouble(alignRate);
 }
 
 bool ComponentState::read(IBStream* s) {
@@ -28,6 +28,9 @@ bool ComponentState::read(IBStream* s) {
     if (len && r.readRaw(blob.data(), int32(len)) != int32(len)) return false;
     st.mix = 1.0;   // v1 (Cry 1.0.0 / 1.1.0): fully wet, the historical routing
     if (ver >= 2 && !r.readDouble(st.mix)) return false;
+    st.alignLag = 0; st.alignInvert = 0; st.alignRate = 48000.0;   // pre-1.6.0: Preserve
+    if (ver >= 3 && (!r.readInt32(st.alignLag) || !r.readInt32(st.alignInvert) || !r.readDouble(st.alignRate))) return false;
+    if (st.alignInvert < 0 || st.alignInvert > 1 || std::abs(st.alignLag) > 4096 || !std::isfinite(st.alignRate) || st.alignRate < 8000.0 || st.alignRate > 1536000.0) return false;
     if (!std::isfinite(st.pitchNorm) || !std::isfinite(st.timbre) || !std::isfinite(st.mix)) return false;
     st.mix = std::min(1.0, std::max(0.0, st.mix));
     if (st.mode < 0 || st.mode > 1 || st.quality < 0 || st.quality > 1 || st.bypass < 0 || st.bypass > 1) return false;

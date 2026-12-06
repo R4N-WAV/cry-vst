@@ -65,6 +65,16 @@ private:
     std::atomic<int> modeShared_{0}, bypassShared_{0}, qualityShared_{1};
     double lastCmdSt_ = 0.0;
 
+    // v1.6.0 confirmed input repair: stored setting (state/UI thread -> audio thread) and a short
+    // capture of the input for the estimator (audio thread writes relaxed atomics; notify() copies).
+    std::atomic<int> alignLagShared_{0}, alignInvShared_{0};
+    std::atomic<double> alignRateShared_{48000.0};
+    std::atomic<bool> alignDirty_{false};
+    std::vector<std::atomic<float>> cap_[2];
+    std::atomic<int64_t> capWrite_{0};
+    size_t capMask_ = 0;
+    template <typename T> void captureInput(const T* const* ip, int nch, int n);
+    void applyAlignSetting();          // audio thread (or setActive)
     double sampleRate_ = 48000.0;
     int maxBlock_ = 1024, channels_ = 2;
     bool offline_ = false;

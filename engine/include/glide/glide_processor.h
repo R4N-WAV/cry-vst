@@ -12,6 +12,7 @@
 //         -> output guard (validate before commit; dry fallback, latch, counters)
 // Reported latency L = Lc + Lv in every state (bypass, MIX 0, neutral core).
 #pragma once
+#include "glide/input_align.h"
 #include "glide/output_guard.h"
 #include "glide/spectral_engine.h"
 #include "glide/voicing.h"
@@ -48,6 +49,13 @@ public:
     Quality effectiveQuality() const noexcept { return offline_ ? Quality::Max : selected_; }
 
     void setBypass(bool b) noexcept { bypassTarget_ = b; }
+
+    // v1.6.0 confirmed stereo input repair (default Preserve).  Applied to the wet input only (the
+    // pitch core sees it, also at Pitch 0); MIX 0 and IN/OUT bypass stay the original input.
+    // Audio thread; a change crossfades over 20 ms.  Max lag: 2 ms at the prepared rate.
+    void setInputAlign(const AlignSetting& s) noexcept { aligner_.setTarget(s); }
+    const AlignSetting& inputAlign() const noexcept { return aligner_.target(); }
+    int maxAlignLag() const noexcept { return alignMaxLag_; }
     bool bypass() const noexcept { return bypassTarget_; }
 
     // Host transport for the tape return: validated quarter-note tempo (<= 0 unknown) and
@@ -121,6 +129,9 @@ private:
 
     // settled-unity route
     bool unityRouteOn_ = true;
+    InputAligner aligner_;
+    int alignMaxLag_ = 96;
+    int64_t alignQuiet_ = INT64_MAX / 4;   // input samples since the repair was last active
     std::vector<int64_t> lastNzRing_;   // last input index with a non-zero command, as of each input index
     std::vector<double> cmdRing_;       // command (st) per input index, for the voicing u
     int cmdLen_ = 0;

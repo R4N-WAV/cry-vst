@@ -45,6 +45,11 @@ public:
     static std::string clipItemLabel(double st, bool unit01);
     void addPitchItems(Steinberg::Vst::IContextMenu* menu, VSTGUI::CControl* knob);
     void showReadout(bool withLane);
+    // v1.6.0 confirmed input repair on the IN/OUT context menu: check / apply proposal / reset to Preserve
+    void addInputItems(Steinberg::Vst::IContextMenu* menu);
+    void inputAction(int tag);   // 11 check, 12 apply the proposal, 13 reset to Preserve
+    std::string inputItemLabel(int tag) const;   // empty: item not offered now
+    void showMessage(const std::string& text, int ticks = 230);
     bool isOpen() const { return frame != nullptr; }
 
     DELEGATE_REFCOUNT(Steinberg::Vst::VSTGUIEditor)
