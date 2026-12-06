@@ -19,6 +19,7 @@
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 
 #include <cmath>
+#include <numbers>
 #include <cstdio>
 #include <functional>
 #include <limits>
@@ -64,7 +65,7 @@ struct Inst {
 
 struct Stats { double maxAbs = 0; long nonfinite = 0; long stale = 0; double hfCorr = 0; };
 
-double staleSine(int64_t n) { return 0.999 * std::sin(2 * M_PI * 15000.0 * double(n) / kFs); }
+double staleSine(int64_t n) { return 0.999 * std::sin(2 * std::numbers::pi * 15000.0 * double(n) / kFs); }
 
 // Run `blocks` calls. prep(callIndex, n) may change the call (channel counts, pointers...)
 Stats run(Inst& a, int64_t total, std::function<int(int64_t)> blockLen,
@@ -87,7 +88,7 @@ Stats run(Inst& a, int64_t total, std::function<int(int64_t)> blockLen,
             float* o = a.data.outputs[0].channelBuffers32[c];
             for (int k = 0; k < n; ++k) {
                 const int64_t g = pos + k;
-                i[k] = input ? input(g, c) : float(0.25 * std::sin(2 * M_PI * 220.0 * g / kFs + c));
+                i[k] = input ? input(g, c) : float(0.25 * std::sin(2 * std::numbers::pi * 220.0 * g / kFs + c));
                 o[k] = float(staleSine(g));   // host garbage: whatever the buffer held before
             }
         }
@@ -146,17 +147,17 @@ int main(int argc, char** argv) {
     { Inst a; a.open(module);
       report("NaN/Inf bursts in the input", run(a, T, fixed, nullptr, 0.5, true, [](int64_t g, int c) {
           if (g % 9000 < 7) return c ? std::numeric_limits<float>::infinity() : std::numeric_limits<float>::quiet_NaN();
-          return float(0.25 * std::sin(2 * M_PI * 220.0 * g / kFs)); }), 1.0); a.close(); }
+          return float(0.25 * std::sin(2 * std::numbers::pi * 220.0 * g / kFs)); }), 1.0); a.close(); }
     { Inst a; a.open(module);
       report("NaN/Inf bursts in the input, pitch -3 st", run(a, T, fixed, nullptr, 0.5 - 3.0 / 24.0, true, [](int64_t g, int c) {
           if (g % 9000 < 7) return c ? std::numeric_limits<float>::infinity() : std::numeric_limits<float>::quiet_NaN();
-          return float(0.25 * std::sin(2 * M_PI * 220.0 * g / kFs)); }), 1.0); a.close(); }
+          return float(0.25 * std::sin(2 * std::numbers::pi * 220.0 * g / kFs)); }), 1.0); a.close(); }
     { Inst a; a.open(module);
       report("hot input (+24 dBFS sine), pitch -12 st HOLD (bound 40)", run(a, T, fixed, nullptr, 0.0, true, [](int64_t g, int) {
-          return float(15.85 * std::sin(2 * M_PI * 220.0 * g / kFs)); }), 40.0); a.close(); }
+          return float(15.85 * std::sin(2 * std::numbers::pi * 220.0 * g / kFs)); }), 40.0); a.close(); }
     { Inst a; a.open(module);
       report("legit 15 kHz input tone, pitch 0 (must pass through)", run(a, T, fixed, nullptr, 0.5, true, [](int64_t g, int) {
-          return float(0.5 * std::sin(2 * M_PI * 15000.0 * g / kFs + 1.0)); }), 1.0); a.close(); }
+          return float(0.5 * std::sin(2 * std::numbers::pi * 15000.0 * g / kFs + 1.0)); }), 1.0); a.close(); }
     std::printf("%s (%d failing case%s)\n", gFail ? "EXPOSURE FAILURES" : "ALL CASES PASS", gFail, gFail == 1 ? "" : "s");
     return gFail ? 1 : 0;
 }
