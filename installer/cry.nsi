@@ -1,20 +1,29 @@
 ; Cry VST3 installer (NSIS 3, Modern UI 2).
-;   makensis /DVERSION=1.0.0 /DBUNDLE=path\to\Cry.vst3 installer\cry.nsi
+;   makensis /DBUNDLE=path\to\Cry.vst3 installer\cry.nsi      (version from ..\VERSION)
 ; Installs the bundle to the standard VST3 folder: C:\Program Files\Common Files\VST3\Cry.vst3
+;
+; Clean install, upgrade over an earlier Cry and reinstall of the same version all take the same path:
+; the new bundle is unpacked next to the old one (Cry.vst3.new), the old one is renamed aside (Cry.vst3.old),
+; the new one takes its place and only then is the old one deleted. If the old bundle cannot be moved
+; (a DAW still has Cry.vst3 loaded) the installer asks to close the DAW and changes nothing until it can,
+; so a failed or cancelled upgrade leaves the previous working install. Class IDs, the bundle name and the
+; folder do not change between versions, so hosts see the same plug-in, updated in place.
 
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.0.0"
+  !define /file VERSION "..\VERSION"
 !endif
 !ifndef BUNDLE
   !define BUNDLE "..\build\VST3\Release\Cry.vst3"
 !endif
 
 Name "Cry ${VERSION}"
-OutFile "Cry-${VERSION}-Windows-Setup.exe"
+OutFile "Cry-v${VERSION}-Windows-x64-Setup.exe"
 InstallDir "$COMMONFILES64\VST3"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
@@ -62,6 +71,12 @@ Function .onInit
     Abort
   ${EndIf}
   SetRegView 64
+  ; upgrade in place: if Cry was installed into another VST3 folder, offer that folder again
+  ReadRegStr $0 HKLM "${UNINST_KEY}" "InstallLocation"
+  ${If} $0 != ""
+  ${AndIf} ${FileExists} "$0\*.*"
+    ${GetParent} "$0" $INSTDIR
+  ${EndIf}
 FunctionEnd
 
 Function un.onInit
@@ -70,10 +85,33 @@ FunctionEnd
 
 Section "Cry VST3" SecMain
   SectionIn RO
-  ; replace an older copy completely
-  RMDir /r "$INSTDIR\Cry.vst3"
+  ; 1. unpack the new bundle beside the installed one
+  RMDir /r "$INSTDIR\Cry.vst3.new"
+  RMDir /r "$INSTDIR\Cry.vst3.old"
+  SetOutPath "$INSTDIR\Cry.vst3.new"
+  File /r "${BUNDLE}\*.*"
   SetOutPath "$INSTDIR"
-  File /r "${BUNDLE}"
+  ; 2. move the installed bundle aside; this fails while a host has the DLL loaded
+  ${If} ${FileExists} "$INSTDIR\Cry.vst3\*.*"
+    retry:
+    ClearErrors
+    Rename "$INSTDIR\Cry.vst3" "$INSTDIR\Cry.vst3.old"
+    ${If} ${Errors}
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Cry.vst3 is in use. Close every DAW or plug-in scanner that has Cry loaded, then click Retry.$\r$\n$\r$\nCancel leaves the installed Cry unchanged." IDRETRY retry
+      RMDir /r "$INSTDIR\Cry.vst3.new"
+      Abort "Cry.vst3 is in use; the installed version was left unchanged."
+    ${EndIf}
+  ${EndIf}
+  ; 3. put the new bundle in place, or roll back
+  ClearErrors
+  Rename "$INSTDIR\Cry.vst3.new" "$INSTDIR\Cry.vst3"
+  ${If} ${Errors}
+    ${If} ${FileExists} "$INSTDIR\Cry.vst3.old\*.*"
+      Rename "$INSTDIR\Cry.vst3.old" "$INSTDIR\Cry.vst3"
+    ${EndIf}
+    Abort "Could not place Cry.vst3; the previous version was restored."
+  ${EndIf}
+  RMDir /r "$INSTDIR\Cry.vst3.old"
   ; uninstaller and Apps & features entry
   CreateDirectory "$PROGRAMFILES64\Cry"
   WriteUninstaller "$PROGRAMFILES64\Cry\Uninstall Cry.exe"

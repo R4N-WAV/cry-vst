@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
-project(Glide VERSION 0.1.0 LANGUAGES CXX)
+# The release version has one source: the VERSION file. It feeds the plug-in's factory info, the Windows
+# version resource, moduleinfo.json, the installer and the CI artifact names.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" CRY_VERSION LIMIT_COUNT 1)
+project(Glide VERSION ${CRY_VERSION} LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

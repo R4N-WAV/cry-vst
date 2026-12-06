@@ -111,6 +111,8 @@ if(GLIDE_WITH_EDITOR)
 endif()
 
 smtg_add_vst3plugin(Cry ${glide_plugin_sources})
+configure_file(source/cry_version.h.in ${CMAKE_BINARY_DIR}/generated/cry_version.h @ONLY)
+target_include_directories(Cry PRIVATE ${CMAKE_BINARY_DIR}/generated)
 target_compile_features(Cry PUBLIC cxx_std_20)
 target_link_libraries(Cry PRIVATE sdk glide_engine)
 if(GLIDE_WITH_EDITOR)
@@ -147,6 +149,7 @@ if(SMTG_LINUX)
   target_link_libraries(glide_hosttest PRIVATE stdc++fs)
 endif()
 target_compile_features(glide_hosttest PRIVATE cxx_std_20)
+target_include_directories(glide_hosttest PRIVATE ${CMAKE_BINARY_DIR}/generated)
 
 # Linux-only editor smoke test (opens the editor in an X11 window; run under xvfb-run).
 if(SMTG_LINUX AND GLIDE_WITH_EDITOR)

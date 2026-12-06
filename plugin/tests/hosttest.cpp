@@ -9,16 +9,20 @@
 #include "public.sdk/source/vst/hosting/plugprovider.h"
 #include "public.sdk/source/vst/hosting/processdata.h"
 #include "public.sdk/source/common/memorystream.h"
+#include "public.sdk/source/vst/moduleinfo/moduleinfoparser.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "../source/glide_ids.h"
 #include "../source/glide_state.h"
+#include "cry_version.h"
 #include "glide/pitch_math.h"
 
 #include <cmath>
 #include <cstdio>
+#include <fstream>
+#include <sstream>
 #include <functional>
 #include <numbers>
 #include <vector>
@@ -120,6 +124,34 @@ int main(int argc, char** argv) {
     auto module = VST3::Hosting::Module::create(argv[1], err);
     if (!module) { std::printf("cannot load: %s\n", err.c_str()); return 1; }
     PluginContextFactory::instance().setPluginContext(new HostApplication);
+
+    // ---- 0. identity: stable class IDs and names, release version everywhere the host reads it ----
+    std::printf("[identity and version (expected %s)]\n", CRY_VERSION_STR);
+    {
+        auto factory = module->getFactory();
+        int effects = 0, controllers = 0;
+        for (auto& ci : factory.classInfos()) {
+            const bool fx = ci.category() == kVstAudioEffectClass;
+            effects += fx; controllers += ci.category() == kVstComponentControllerClass;
+            // the IDs v1.0.0 shipped with, written out here so a change in glide_ids.h cannot pass unnoticed
+            static const FUID v100Proc(0x2A29481B, 0x14F54E1B, 0x961C794C, 0x9C51CAC0);
+            static const FUID v100Ctrl(0xF36A1251, 0x6D5A4C5F, 0xBBE6CCB2, 0x0D0E2FC5);
+            const VST3::UID want = VST3::UID::fromTUID(fx ? v100Proc.toTUID() : v100Ctrl.toTUID());
+            CHECK(ci.ID() == want, "%s class ID unchanged since v1.0.0 (%s)", ci.category().c_str(), ci.ID().toString().c_str());
+            CHECK(ci.version() == CRY_VERSION_STR, "%s class version '%s'", ci.name().c_str(), ci.version().c_str());
+            if (fx) CHECK(ci.name() == "Cry", "effect name '%s'", ci.name().c_str());
+        }
+        CHECK(effects == 1 && controllers == 1, "one effect and one controller class (%d, %d)", effects, controllers);
+        CHECK(factory.info().vendor() == "R4N-WAV", "vendor '%s'", factory.info().vendor().c_str());
+        if (auto path = VST3::Hosting::Module::getModuleInfoPath(argv[1])) {
+            std::ifstream f(*path);
+            std::stringstream ss; ss << f.rdbuf();
+            auto mi = ModuleInfoLib::parseJson(ss.str(), nullptr);
+            CHECK(mi && mi->version == CRY_VERSION_STR, "moduleinfo.json version '%s'", mi ? mi->version.c_str() : "(unparsed)");
+        } else {
+            std::printf("  (no moduleinfo.json in this bundle)\n");
+        }
+    }
 
     const size_t len = 48000 * 2;
     std::vector<std::vector<float>> x(2, std::vector<float>(len));

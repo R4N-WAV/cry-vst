@@ -104,6 +104,7 @@ int main(int argc, char** argv) {
     EngineStats st{};
     for (int r = 0; r < repeat; ++r) {
         GlideProcessor gp;
+#ifndef CRY_BENCH_V100   // the same harness builds against the v1.0.0 engine for baseline renders
         // experiments: CRY_CHEB=0 exact path, n>0 one-piece order; CRY_Q fixed pieces; CRY_PO piece order;
         // CRY_TH pieceTheta; CRY_TOL sharedTol; CRY_FB maxFallback; CRY_MAXQ maxPieces
         const char* envs[] = {"CRY_CHEB", "CRY_Q", "CRY_PO", "CRY_TH", "CRY_TOL", "CRY_FB", "CRY_MAXQ"};
@@ -122,6 +123,7 @@ int main(int argc, char** argv) {
                 gp.setProfileOverride(Quality(qi), c);
             }
         }
+#endif
         gp.prepare(F, block, 2);
         gp.setQuality(quality == "online" ? Quality::Online : Quality::Max);
         gp.reset();
@@ -162,10 +164,12 @@ int main(int argc, char** argv) {
                 double(st.regionsSynthesized) / std::max(1.0, fs - double(st.identityFrames)),
                 double(st.peaksTotal) / double(std::max<uint64_t>(1, st.framesAnalyzed)),
                 [&] { double s = 0; for (double v : u) s += v; return s / std::max<size_t>(1, u.size()); }());
+#ifndef CRY_BENCH_V100
     std::printf("  grains Q1/2/4/8=%llu/%llu/%llu/%llu onset=%llu split=%llu  shared=%llu fallback=%llu demoted=%llu inverseFFT/frame=%.1f forwardFFT/frame=%.1f chebTerms/frame=%.1f\n",
                 (unsigned long long)st.grainsByPieces[0], (unsigned long long)st.grainsByPieces[1], (unsigned long long)st.grainsByPieces[2],
                 (unsigned long long)st.grainsByPieces[3], (unsigned long long)st.onsetGrains, (unsigned long long)st.splitGrains, (unsigned long long)st.regionsShared, (unsigned long long)st.regionsFallback, (unsigned long long)st.regionsDemoted,
                 double(st.inverseFFTs) / fs, double(st.forwardFFTs) / std::max(1.0, double(st.framesAnalyzed)),
                 double(st.chebTermsUsed) / std::max(1.0, fs - double(st.identityFrames)));
+#endif
     return 0;
 }

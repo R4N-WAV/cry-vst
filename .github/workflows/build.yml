@@ -6,7 +6,7 @@ on:
 
 env:
   VST3_SDK_TAG: v3.8.1_build_84
-  CRY_VERSION: 1.0.0
+  # the release version comes from the VERSION file (one source for build, installer and artifact names)
 
 permissions:
   contents: write   # the Windows job publishes the installer as a GitHub release
@@ -18,6 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Release version
+        shell: bash
+        run: echo "CRY_VERSION=$(head -n1 VERSION | tr -d '\r\n ')" >> "$GITHUB_ENV"
+
       - name: Fetch VST3 SDK (MIT)
         shell: bash
         run: git clone --recursive --shallow-submodules --depth 1 --branch "$VST3_SDK_TAG" https://github.com/steinbergmedia/vst3sdk.git "$RUNNER_TEMP/vst3sdk"
@@ -27,7 +31,7 @@ jobs:
         run: cmake -S . -B build -A x64 -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
 
       - name: Build (the SDK validator runs as a post-build step of Cry)
-        run: cmake --build build --config Release --target glide_tests glide_render validator Cry glide_hosttest --parallel
+        run: cmake --build build --config Release --target glide_tests glide_render cry_bench validator Cry glide_hosttest --parallel
 
       - name: Engine tests
         shell: bash
@@ -41,6 +45,13 @@ jobs:
         shell: bash
         run: ./build/bin/Release/glide_hosttest.exe build/VST3/Release/Cry.vst3 | tee hosttest.log
 
+      - name: Callback-deadline harness (48 kHz / 512, this runner's CPU; not a DAW measurement)
+        shell: bash
+        run: |
+          for sc in first hold3 sweep scoop toggle; do
+            ./build/Release/cry_bench.exe --in fixtures/violin_up3/source.wav --seconds 10 --scenario $sc
+          done | tee bench.log
+
       - name: Installer (NSIS)
         shell: bash
         run: |
@@ -51,17 +62,20 @@ jobs:
           fi
           cd installer
           "$MAKENSIS" -V2 -DVERSION=$CRY_VERSION -DBUNDLE="$(cygpath -w "$GITHUB_WORKSPACE/build/VST3/Release/Cry.vst3")" cry.nsi
-          ls -la Cry-$CRY_VERSION-Windows-Setup.exe
+          ls -la "Cry-v$CRY_VERSION-Windows-x64-Setup.exe"
+          sha256sum "Cry-v$CRY_VERSION-Windows-x64-Setup.exe" | tee "Cry-v$CRY_VERSION-Windows-x64-Setup.exe.sha256"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Cry-windows-x64
+          name: Cry-v${{ env.CRY_VERSION }}-Windows-x64
           path: |
-            installer/Cry-${{ env.CRY_VERSION }}-Windows-Setup.exe
+            installer/Cry-v${{ env.CRY_VERSION }}-Windows-x64-Setup.exe
+            installer/Cry-v${{ env.CRY_VERSION }}-Windows-x64-Setup.exe.sha256
             build/VST3/Release/Cry.vst3
             engine_tests.log
             validator.log
             hosttest.log
+            bench.log
 
       - name: Publish the installer as a GitHub release
         if: github.event_name == 'push' && github.ref == 'refs/heads/claude/admiring-wright-hiuker'
@@ -71,9 +85,9 @@ jobs:
         run: |
           TAG="v$CRY_VERSION"
           gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
-          gh release create "$TAG" "installer/Cry-$CRY_VERSION-Windows-Setup.exe" --target "$GITHUB_SHA" \
-            --title "Cry $CRY_VERSION" \
-            --notes "Cry $CRY_VERSION for Windows (64-bit VST3). Run Cry-$CRY_VERSION-Windows-Setup.exe; it installs Cry.vst3 into C:\\Program Files\\Common Files\\VST3. Built by CI from $GITHUB_SHA (SDK validator and host harness passed in the same run)."
+          gh release create "$TAG" "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe" "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe.sha256" --target "$GITHUB_SHA" \
+            --title "Cry v$CRY_VERSION" \
+            --notes "Cry v$CRY_VERSION for Windows (64-bit VST3). Run Cry-v$CRY_VERSION-Windows-x64-Setup.exe; it installs Cry.vst3 into C:\\Program Files\\Common Files\\VST3. Built by CI from $GITHUB_SHA (SDK validator and host harness passed in the same run)."
 
   linux:
     name: Linux x64 - build, engine tests, SDK validator, host harness, editor smoke test
@@ -94,7 +108,7 @@ jobs:
       - name: Configure and build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
-          cmake --build build --target glide_tests glide_render Cry glide_hosttest glide_uishot
+          cmake --build build --target glide_tests glide_render cry_bench Cry glide_hosttest glide_uishot
 
       - name: Engine tests
         run: ./build/glide_tests
@@ -104,3 +118,9 @@ jobs:
 
       - name: Editor smoke test (opens/closes the editor twice under Xvfb)
         run: xvfb-run -a ./build/bin/Release/glide_uishot build/VST3/Release/Cry.vst3 1 out
+
+      - name: Callback-deadline harness (48 kHz / 512, this runner's CPU; not a DAW measurement)
+        run: |
+          for sc in first hold3 sweep scoop toggle; do
+            ./build/cry_bench --in fixtures/violin_up3/source.wav --seconds 10 --scenario $sc
+          done
