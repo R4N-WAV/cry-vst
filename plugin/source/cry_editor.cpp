@@ -21,6 +21,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <string>
@@ -377,8 +378,41 @@ CryEditor::CryEditor(GlideVstController* controller) : VSTGUIEditor(controller),
 
 CryEditor::~CryEditor() = default;
 
+// Physical size for a scale: whole pixels covering the zoomed panel (floor of the origin, ceil of the far edge).
+static ViewRect scaledRect(double s) {
+    return ViewRect(0, 0, int32(std::ceil(Cry::Layout::kWidth * s - 1e-9)), int32(std::ceil(Cry::Layout::kHeight * s - 1e-9)));
+}
+
+tresult PLUGIN_API CryEditor::setContentScaleFactor(ScaleFactor factor) {
+    double f = double(factor);
+    if (!std::isfinite(f)) return kInvalidArgument;
+    f = std::clamp(f, 1.0, 4.0);
+    if (std::abs(f - scale_) < 1e-9) return kResultOk;
+    scale_ = f;
+    applyScale();
+    return kResultOk;
+}
+
+void CryEditor::applyScale() {
+    ViewRect vr = scaledRect(scale_);
+    setRect(vr);                              // getSize() reports the scaled size from now on
+    if (frame) {
+        frame->setZoom(scale_);
+        frame->setSize(vr.getWidth(), vr.getHeight());   // whole pixels: the bitmap fills, the backing never shows
+    }
+    if (plugFrame) plugFrame->resizeView(this, &vr);
+    if (frame) frame->invalid();   // repaint everything at the new zoom (background included)
+}
+
+tresult PLUGIN_API CryEditor::onSize(ViewRect* newSize) {
+    const tresult r = VSTGUIEditor::onSize(newSize);
+    if (frame) frame->invalid();
+    return r;
+}
+
 tresult PLUGIN_API CryEditor::queryInterface(const TUID iid, void** obj) {
     QUERY_INTERFACE(iid, obj, Vst::IParameterFinder::iid, Vst::IParameterFinder)
+    QUERY_INTERFACE(iid, obj, IPlugViewContentScaleSupport::iid, IPlugViewContentScaleSupport)
     return VSTGUIEditor::queryInterface(iid, obj);
 }
 
@@ -386,6 +420,11 @@ bool PLUGIN_API CryEditor::open(void* parent, const PlatformType& platformType) 
     if (frame) return false;
     frame = new CFrame(CRect(0, 0, Cry::Layout::kWidth, Cry::Layout::kHeight), this);
     frame->setBackgroundColor(CColor(28, 52, 120));
+    // v1.6.0: the panel art is a child view (children are drawn through the frame's zoom transform;
+    // a frame background bitmap is not, so at 125/150/200 % it stayed 580x200 and the rest was uncovered)
+    bgView_ = new CView(CRect(0, 0, Cry::Layout::kWidth, Cry::Layout::kHeight));
+    bgView_->setMouseEnabled(false);
+    frame->addView(bgView_);
     knob_ = new KnobControl(logicalRect(Cry::Layout::kKnobRect), this, kPitchId);
     inout_ = new ToggleControl(logicalRect(Cry::Layout::kInoutRect), this, kBypassId);
     switch_ = new ToggleControl(logicalRect(Cry::Layout::kSwitchRect), this, kTimbreId);
@@ -404,6 +443,7 @@ bool PLUGIN_API CryEditor::open(void* parent, const PlatformType& platformType) 
         readoutNorm_ = controller_->getParamNormalized(kPitchId);
     }
     knob_->setTooltipText(nullptr);
+    if (scale_ != 1.0) { frame->setZoom(scale_); const ViewRect vr = scaledRect(scale_); frame->setSize(vr.getWidth(), vr.getHeight()); }
     theme_ = -1;
     loadTheme(controller_->theme());
     frame->registerKeyboardHook(this);
@@ -436,6 +476,7 @@ void PLUGIN_API CryEditor::close() {
         frame = nullptr;
     }
     knob_ = inout_ = switch_ = mix_ = nullptr;
+    bgView_ = nullptr;
     readout_ = nullptr;
 }
 
@@ -443,7 +484,7 @@ void CryEditor::loadTheme(int theme) {
     if (!frame || theme == theme_) return;
     theme_ = theme;
     const std::string t = Cry::themeName(theme);
-    if (auto bg = loadBitmap("bg_" + t + ".png")) frame->setBackground(bg);
+    if (auto bg = loadBitmap("bg_" + t + ".png")) { bgView_->setBackground(bg); bgView_->invalid(); }
     static_cast<SpriteControl*>(knob_)->setSheet(loadBitmap("knob_" + t + ".png"));
     static_cast<SpriteControl*>(inout_)->setSheet(loadBitmap("inout_" + t + ".png"));
     static_cast<SpriteControl*>(switch_)->setSheet(loadBitmap("switch_" + t + ".png"));
@@ -602,7 +643,7 @@ void CryEditor::perform(Vst::ParamID id, double n) {
 void CryEditor::endGesture(Vst::ParamID id) { controller_->endEdit(id); }
 
 tresult PLUGIN_API CryEditor::findParameter(int32 xPos, int32 yPos, Vst::ParamID& resultTag) {
-    const CPoint p(xPos, yPos);
+    const CPoint p(xPos / scale_, yPos / scale_);   // host coordinates are physical; controls are logical
     if (static_cast<KnobControl*>(knob_) && static_cast<KnobControl*>(knob_)->hit(p)) { resultTag = kPitchId; return kResultTrue; }
     if (mix_ && static_cast<ScrewControl*>(mix_)->hit(p)) { resultTag = kMixId; return kResultTrue; }
     if (switch_ && switch_->getViewSize().pointInside(p)) { resultTag = kTimbreId; return kResultTrue; }

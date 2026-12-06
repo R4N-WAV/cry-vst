@@ -1,0 +1,13 @@
+case	block	p50	p95	p99	p99.9	max	over	peaks/frame
+violin_scoop:sweep:follow	512	30.9	38.4	43.0	54.2	54.2	0.0	95.9
+violin_scoop:sweep:follow	64	2.0	242.7	284.4	341.3	642.5	933.0	95.9
+violin_scoop:sweep:hold	512	32.0	41.9	54.6	81.2	81.2	0.0	95.9
+violin_scoop:sweep:hold	64	2.1	252.8	314.0	440.9	804.8	933.0	95.9
+violin_scoop:first:follow	512	12.5	14.3	17.6	24.9	24.9	0.0	95.9
+violin_scoop:first:follow	64	1.8	87.5	96.0	150.5	219.6	46.0	95.9
+bass808_up:hold3:hold	512	6.6	14.1	18.9	37.0	37.0	0.0	6.1
+bass808_up:hold3:hold	64	1.9	39.4	85.4	156.0	246.5	47.0	6.1
+flute_up:scoop:follow	512	32.1	56.0	64.8	89.4	89.4	0.0	95.9
+flute_up:scoop:follow	64	2.0	259.5	407.2	508.0	657.3	790.0	95.9
+violin_scoop:zero:hold	512	8.8	12.9	16.7	34.9	34.9	0.0	95.9
+violin_scoop:zero:hold	64	4.2	49.4	69.1	83.4	152.6	4.0	95.9

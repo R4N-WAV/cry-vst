@@ -1,5 +1,6 @@
 // Cry VST3 - editor: the rendered hardware panel (VSTGUI, bitmaps from the Blender scene).
 #pragma once
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstcontextmenu.h"
 #include "pluginterfaces/vst/ivstplugview.h"
 #include <string>
@@ -13,6 +14,7 @@ class GlideVstController;
 // Implements IParameterFinder so hosts can map a mouse position to the parameter under it.
 class CryEditor : public Steinberg::Vst::VSTGUIEditor,
                   public Steinberg::Vst::IParameterFinder,
+                  public Steinberg::IPlugViewContentScaleSupport,
                   public VSTGUI::IControlListener,
                   public VSTGUI::IKeyboardHook {
 public:
@@ -27,6 +29,12 @@ public:
     // field's tag -100 must not become beginEdit(4294967196): v1.5.0 sent that)
     void beginEdit(VSTGUI_INT32 index) override { if (index >= 0) VSTGUIEditor::beginEdit(index); }
     void endEdit(VSTGUI_INT32 index) override { if (index >= 0) VSTGUIEditor::endEdit(index); }
+
+    // IPlugViewContentScaleSupport (v1.6.0): the host's display scale (Windows 125/150/200 %) zooms the
+    // whole panel and the view reports the scaled size, so the panel covers the host's client area.
+    Steinberg::tresult PLUGIN_API setContentScaleFactor(ScaleFactor factor) override;
+    double contentScale() const { return scale_; }
+    Steinberg::tresult PLUGIN_API onSize(Steinberg::ViewRect* newSize) override;
 
     // IParameterFinder
     Steinberg::tresult PLUGIN_API findParameter(Steinberg::int32 xPos, Steinberg::int32 yPos, Steinberg::Vst::ParamID& resultTag) override;
@@ -62,6 +70,7 @@ private:
 
     GlideVstController* controller_;
     VSTGUI::SharedPointer<VSTGUI::CVSTGUITimer> timer_;
+    VSTGUI::CView* bgView_ = nullptr;
     VSTGUI::CControl* knob_ = nullptr;
     VSTGUI::CControl* inout_ = nullptr;
     VSTGUI::CControl* switch_ = nullptr;
@@ -72,6 +81,8 @@ private:
     int readoutTicks_ = 0;
     Steinberg::Vst::ParamID textParam_ = 0;
     int theme_ = -1;
+    double scale_ = 1.0;
+    void applyScale();
     char typedKey_ = 0;   // letter key the editor saw go down and not yet up
 };
 

@@ -12,7 +12,10 @@
 #include "public.sdk/source/vst/hosting/module.h"
 #include "public.sdk/source/vst/hosting/plugprovider.h"
 #include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
+#include <X11/Xutil.h>
 #include "pluginterfaces/vst/ivstcontextmenu.h"
+#include "pluginterfaces/vst/ivstplugview.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
@@ -20,6 +23,7 @@
 #include <X11/Xlib.h>
 #include <X11/extensions/XTest.h>
 #include <X11/keysym.h>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -380,6 +384,59 @@ int main(int argc, char** argv) {
             char cmd[512];
             std::snprintf(cmd, sizeof cmd, "import -window 0x%lx '%s/editor_%s.png'", (unsigned long)win, shots.c_str(), f ? "hold" : "follow");
             std::system(cmd);
+        }
+    }
+
+    // ---- v1.6.0: display scale (Windows 100/125/150/200 %): the panel must cover the whole client area ----
+    {
+        std::printf("[display scale: every client pixel painted by the panel, hit targets follow]\n");
+        FUnknownPtr<IPlugViewContentScaleSupport> cs(view);
+        CHECK(cs, "editor offers IPlugViewContentScaleSupport");
+        // classify the client edges: black = host window showing through, backing = frame colour (28,52,120)
+        auto edgeReport = [&](int w, int h, int& black, int& backing, int& total) {
+            black = backing = total = 0;
+            XImage* im = XGetImage(dpy, win, 0, 0, unsigned(w), unsigned(h), AllPlanes, ZPixmap);
+            if (!im) return;
+            auto px = [&](int x, int y) { const unsigned long v = XGetPixel(im, x, y); return std::array<int, 3>{int((v >> 16) & 255), int((v >> 8) & 255), int(v & 255)}; };
+            auto test = [&](int x, int y) { const auto c = px(x, y); ++total; if (c[0] + c[1] + c[2] < 24) ++black; if (c[0] == 28 && c[1] == 52 && c[2] == 120) ++backing; };
+            for (int x = 0; x < w; ++x) for (int d = 0; d < 2; ++d) { test(x, d); test(x, h - 1 - d); }
+            for (int y = 0; y < h; ++y) for (int d = 0; d < 2; ++d) { test(d, y); test(w - 1 - d, y); }
+            XDestroyImage(im);
+        };
+        auto shot = [&](const char* name) {
+            if (shots.empty()) return;
+            char cmd[512]; std::snprintf(cmd, sizeof cmd, "import -window 0x%lx '%s/%s'", (unsigned long)win, shots.c_str(), name); std::system(cmd);
+        };
+        // diagnostic (the v1.5.0 situation): the host sizes its client for 150 % but the view is not told
+        {
+            XResizeWindow(dpy, win, 870, 300); frame.pump(dpy, 0.4);
+            int b, k, n; edgeReport(870, 300, b, k, n);
+            shot("scale150_unscaled_view.png");
+            CHECK(b > n / 3, "diagnostic: 150 %% client with an unscaled view leaves %d of %d edge pixels unpainted (host background shows)", b, n);
+        }
+        for (double sc : {1.25, 1.5, 2.0, 1.0}) {
+            cs->setContentScaleFactor(float(sc));
+            ViewRect vr; view->getSize(&vr);
+            XResizeWindow(dpy, win, unsigned(vr.getWidth()), unsigned(vr.getHeight()));
+            frame.pump(dpy, 0.5);
+            const int ew = int(std::ceil(Cry::Layout::kWidth * sc - 1e-9)), eh = int(std::ceil(Cry::Layout::kHeight * sc - 1e-9));
+            int b, k, n; edgeReport(vr.getWidth(), vr.getHeight(), b, k, n);
+            char nm[64]; std::snprintf(nm, sizeof nm, "scale%03d.png", int(std::lround(sc * 100))); shot(nm);
+            FUnknownPtr<IParameterFinder> pf(view);
+            ParamID pk = 999, pm = 999, pn = 999;
+            const bool hk = pf && pf->findParameter(int32(std::lround(Cry::Layout::kKnobCenter[0] * sc)), int32(std::lround(Cry::Layout::kKnobCenter[1] * sc)), pk) == kResultTrue;
+            const bool hm = pf && pf->findParameter(int32(std::lround(Cry::Layout::kMixCenter[0] * sc)), int32(std::lround(Cry::Layout::kMixCenter[1] * sc)), pm) == kResultTrue;
+            const bool hn = pf && pf->findParameter(int32(std::lround(150 * sc)), int32(std::lround(30 * sc)), pn) == kResultTrue;
+            CHECK(vr.getWidth() == ew && vr.getHeight() == eh && b == 0 && k == 0 && hk && pk == 0 && hm && pm == 5 && !hn,
+                  "%3.0f %%: view %dx%d (want %dx%d), edge pixels unpainted %d / backing %d of %d; knob -> %u, MIX -> %u, bare panel -> none",
+                  sc * 100, vr.getWidth(), vr.getHeight(), ew, eh, b, k, n, pk, pm);
+            if (sc == 1.5) {   // a right-click at the scaled knob still opens the Pitch menu at the click point
+                h.menu = MenuLog{};
+                ui.click(ox + int(std::lround(Cry::Layout::kKnobCenter[0] * sc)), oy + int(std::lround(Cry::Layout::kKnobCenter[1] * sc)), 3);
+                frame.pump(dpy, 0.2);
+                CHECK(h.menu.created == 1 && h.menu.id == 0, "150 %%: right-click on the scaled knob -> Pitch menu (param %u)", h.menu.id);
+                for (auto& it : h.menu.items) if (it.target) it.target->release();
+            }
         }
     }
     view->removed();
