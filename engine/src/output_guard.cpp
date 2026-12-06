@@ -78,6 +78,7 @@ uint32_t OutputGuard::validate(double* const* staged, int nch, int n, const uint
     nch = std::min(nch, channels_);
     bool anyUnity = false;
     for (int i = 0; unity && i < n; ++i) if (unity[i]) { anyUnity = true; break; }
+    if (satA0_ == 0.0) satTap = false;   // v1.6.0: no saturation at unity, the expected wet is the aligned dry
     if (anyUnity && satTap && !expReady_) {
         // Independent expected wet at unity: the guard's own saturator, base alpha, run from a reset state
         // over kWarm samples of the guard's own input history before the block. The oversampling FIRs have

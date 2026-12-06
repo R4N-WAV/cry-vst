@@ -18,20 +18,24 @@
 namespace glide {
 
 struct VoicingConfig {
-    // saturation
-    double satK = 2.4;
-    double satA0 = 0.012, satA1 = 0.075;
+    // saturation.  v1.6.0: level-normalised odd law h = s (tanh(g x/s)/g - x/s), s = linked peak level
+    // (attack satAtkSec, release satRelSec, floor satFloor), so the added harmonics keep the same relative
+    // level at every input level; alpha(u) = satA0 + satA1 u with satA0 = 0 (Pitch 0: no saturation).
+    double satK = 2.4;                // fixed-k law (v1.5.0; still used when satLevelNorm is false)
+    double satA0 = 0.0, satA1 = 0.10; // v1.5.0: 0.012, 0.075 (fixed k)
+    bool satLevelNorm = true;
+    double satG = 1.0, satFloor = 0.004, satAtkSec = 0.020, satRelSec = 0.150;
     // tone
     double eqBellHz = 320.0, eqBellQ = 0.65, eqBellMaxDb = 0.12;
     double eqShelfHz = 5500.0, eqShelfMaxDb = -0.25;
     double eqDetectAttack = 0.150, eqDetectRelease = 0.500;
     // tape return
-    double echoReturnDb = -48.0;      // a_d at u = 1
+    double echoReturnDb = -30.0;      // a_d at u = 1 (v1.5.0: -48, measured inaudible: -54 dB re wet)
     double echoFeedback = 0.5;        // loop coefficient (fixed)
     double echoCutHz = 5000.0;        // one-pole tape high cut in the loop
     double echoMinBpm = 10.0, echoMaxBpm = 999.0;
     // width
-    double widthMaxDb = 0.12;         // side upper-band gain increment at u = 1
+    double widthMaxDb = 0.0;          // side upper-band gain increment at u = 1 (v1.6.0: no added width; v1.5.0: 0.12)
     double widthHpHz = 250.0;
     double widthGuardLoDb = -6.0, widthGuardHiDb = 0.0;
     double widthDetectSec = 0.100, widthSmoothSec = 0.100;
@@ -51,8 +55,9 @@ public:
     static constexpr int kTaps = 2 * kDelay * kOS + 1;   // 193 at the 4x rate
     void prepare(int channels, double k);
     void reset();
-    // in -> out (may alias); alpha per sample (already aligned to the input).
-    void process(int ch, const double* in, double* out, const double* alpha, int n);
+    // in -> out (may alias); alpha per sample (already aligned to the input).  kPer: optional per-sample
+    // law constant k (level-normalised law, k = g / s); null: the fixed k of prepare().
+    void process(int ch, const double* in, double* out, const double* alpha, int n, const double* kPer = nullptr);
 private:
     int channels_ = 0;
     double k_ = 2.4;
@@ -92,7 +97,8 @@ private:
     double F_ = 48000.0;
     int channels_ = 2, maxBlock_ = 512;
     Saturator sat_;
-    std::vector<double> alpha_, uDel_, tmp_;
+    std::vector<double> alpha_, uDel_, tmp_, satKBuf_;
+    double satLevel_ = 0.0, satAtkA_ = 0.0, satRelA_ = 0.0;
     std::vector<double> uRing_; int uPos_ = 0;    // u delayed by the saturator latency
     // tone
     double bellB0_ = 0, bellB2_ = 0, bellA1_ = 0, bellA2_ = 0;   // RBJ band-pass (constant 0 dB peak)

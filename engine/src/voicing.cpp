@@ -55,15 +55,15 @@ void Saturator::reset() {
     std::fill(upPos_.begin(), upPos_.end(), 0); std::fill(dnPos_.begin(), dnPos_.end(), 0); std::fill(dPos_.begin(), dPos_.end(), 0);
 }
 
-void Saturator::process(int ch, const double* in, double* out, const double* alpha, int n) {
+void Saturator::process(int ch, const double* in, double* out, const double* alpha, int n, const double* kPer) {
     // Histories are stored twice (mirror) so every FIR reads one contiguous span: no modulo per tap.
     auto& uh = upHist_[ch]; auto& dh = dnHist_[ch]; auto& dl = direct_[ch];
     const int UH = int(uh.size()) / 2, DH = int(dh.size()) / 2, DL = int(dl.size());
     int up = upPos_[ch], dp = dnPos_[ch], pp = dPos_[ch];
-    const double invK = 1.0 / k_;
     const double* h = h_.data();
     for (int i = 0; i < n; ++i) {
         const double x = in[i];
+        const double kk = kPer ? kPer[i] : k_, invK = 1.0 / kk;
         up = up + 1 == UH ? 0 : up + 1;
         uh[size_t(up)] = x; uh[size_t(up + UH)] = x;
         const double* xr = &uh[size_t(up + UH)];   // xr[-j] = x[m - j]
@@ -71,7 +71,7 @@ void Saturator::process(int ch, const double* in, double* out, const double* alp
             double v = 0.0;
             for (int j = 0, t = p; t < kSatTaps; ++j, t += kOS) v += h[t] * xr[-j];
             v *= kOS;
-            const double r = std::tanh(k_ * v) * invK - v;   // nonlinear difference h(v) - v
+            const double r = std::tanh(kk * v) * invK - v;   // nonlinear difference h(v) - v
             dp = dp + 1 == DH ? 0 : dp + 1;
             dh[size_t(dp)] = r; dh[size_t(dp + DH)] = r;
         }
@@ -90,7 +90,8 @@ void Saturator::process(int ch, const double* in, double* out, const double* alp
 void Voicing::prepare(double sampleRate, int channels, int maxBlock, const VoicingConfig& cfg) {
     cfg_ = cfg; F_ = sampleRate; channels_ = std::max(1, channels); maxBlock_ = std::max(1, maxBlock);
     sat_.prepare(channels_, cfg_.satK);
-    alpha_.assign(maxBlock_, 0.0); uDel_.assign(maxBlock_, 0.0); tmp_.assign(maxBlock_, 0.0);
+    alpha_.assign(maxBlock_, 0.0); uDel_.assign(maxBlock_, 0.0); tmp_.assign(maxBlock_, 0.0); satKBuf_.assign(maxBlock_, cfg_.satK);
+    satAtkA_ = 1.0 - std::exp(-1.0 / (cfg_.satAtkSec * F_)); satRelA_ = 1.0 - std::exp(-1.0 / (cfg_.satRelSec * F_));
     uRing_.assign(Saturator::kDelay + 1, 0.0); uPos_ = 0;
     // tone: RBJ band-pass with 0 dB peak gain (b0 = alpha, b1 = 0, b2 = -alpha), normalized by a0
     {
@@ -119,6 +120,7 @@ void Voicing::prepare(double sampleRate, int channels, int maxBlock, const Voici
 
 void Voicing::reset() {
     sat_.reset();
+    satLevel_ = 0.0;
     std::fill(uRing_.begin(), uRing_.end(), 0.0); uPos_ = 0;
     std::fill(bz1_.begin(), bz1_.end(), 0.0); std::fill(bz2_.begin(), bz2_.end(), 0.0);
     std::fill(sx1_.begin(), sx1_.end(), 0.0); std::fill(sy1_.begin(), sy1_.end(), 0.0);
@@ -202,7 +204,17 @@ void Voicing::process(double* const* ch, int nch, int n, const double* uIn, doub
     }
     // 1. saturation (always: faint floor at zero, never switched off by the control law)
     for (int i = 0; i < n; ++i) alpha_[i] = taps_.sat ? satAlpha(ud[i]) : 0.0;
-    for (int c = 0; c < nch; ++c) sat_.process(c, ch[c], ch[c], alpha_.data(), n);
+    const double* kPer = nullptr;
+    if (cfg_.satLevelNorm) {   // linked peak level of the saturator input, one law constant for all channels
+        for (int i = 0; i < n; ++i) {
+            double e = 0.0;
+            for (int c = 0; c < nch; ++c) e = std::max(e, std::abs(ch[c][i]));
+            satLevel_ += (e > satLevel_ ? satAtkA_ : satRelA_) * (e - satLevel_);
+            satKBuf_[i] = cfg_.satG / std::max(satLevel_, cfg_.satFloor);
+        }
+        kPer = satKBuf_.data();
+    }
+    for (int c = 0; c < nch; ++c) sat_.process(c, ch[c], ch[c], alpha_.data(), n, kPer);
     probe_.u = ud[n > 0 ? n - 1 : 0];
     probe_.satAlpha = alpha_[n > 0 ? n - 1 : 0];
 

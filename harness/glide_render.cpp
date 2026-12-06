@@ -67,6 +67,7 @@ void usage() {
         "  [--timbre Q] [--engine spectral|wsola] [--kernel sv|fc]\n"
         "  [--quality online|max] [--N n --H h] [--block n|random[:seed]]\n"
         "  [--host-automation] [--offline] [--no-trim] [--bits 16|24|32]\n"
+        "  [--voicing on|off] [--taps-off sat,eq,echo,width] [--mix m] [--bpm b]\n"
         "  [--set key=value ...] [--dump-command cmd.wav] [--wsola-frame n --wsola-radius n]\n");
 }
 
@@ -116,6 +117,7 @@ int main(int argc, char** argv) {
     int N = 0, H = 0, bits = 32;
     std::vector<std::string> sets;
     bool voicing = false; double mixV = 1.0, bpm = 120.0;
+    std::string tapsOff;   // comma list of private stages to switch off: sat,eq,echo,width
     WsolaParams wp;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -138,6 +140,7 @@ int main(int argc, char** argv) {
         else if (a == "--set") sets.push_back(next());
         else if (a == "--voicing") voicing = next() == "on";   // v1.5.0 product voicing (default off: neutral core)
         else if (a == "--mix") mixV = std::stod(next());
+        else if (a == "--taps-off") tapsOff = next();
         else if (a == "--bpm") bpm = std::stod(next());
         else if (a == "--dump-command") dumpPath = next();
         else if (a == "--wsola-frame") wp.frame = std::stoi(next());
@@ -184,6 +187,8 @@ int main(int argc, char** argv) {
             if (block.size() > 7) rng.seed(unsigned(std::stoul(block.substr(7))));
         } else maxBlock = std::max(1, std::stoi(block));
         proc.setNeutral(!voicing);
+        { VoicingTaps t; t.sat = tapsOff.find("sat") == std::string::npos; t.eq = tapsOff.find("eq") == std::string::npos;
+          t.echo = tapsOff.find("echo") == std::string::npos; t.width = tapsOff.find("width") == std::string::npos; proc.setVoicingTaps(t); }
         proc.prepare(F, maxBlock, nch);
         proc.setQuality(q);
         proc.setOffline(offline);

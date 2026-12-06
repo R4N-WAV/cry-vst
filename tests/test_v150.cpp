@@ -289,8 +289,9 @@ static void testVoicingStages() {
         for (int k = 1; k <= 3; ++k) { area[k - 1] = 0; for (size_t i = 100 + D + 6000 * k - 2; i < 100 + D + 6000 * (k + 1) - 2; ++i) area[k - 1] += l[i]; }
         double pre = 0; for (size_t i = 100 + D + 2; i < 100 + D + 6000 - 2; ++i) pre += std::abs(l[i]);
         std::printf("    repeat areas %.8f %.8f %.8f  (ratio %.6f, %.6f)\n", area[0], area[1], area[2], area[1] / area[0], area[2] / area[1]);
-        CHECK(std::abs(area[0] - 0.00398107) < 2e-6 && std::abs(area[1] / area[0] - 0.5) < 2e-5 && pre < 1e-12,
-              "120 BPM: repeats every 6000 samples, first area %.8f (-48 dB), loop ratio %.7f (0.5)", area[0], area[1] / area[0]);
+        const double want = std::pow(10.0, VoicingConfig{}.echoReturnDb / 20.0);   // v1.6.0: -30 dB (v1.5.0: -48)
+        CHECK(std::abs(area[0] - want) < 2e-6 * want / 0.00398107 && std::abs(area[1] / area[0] - 0.5) < 2e-5 && pre < 1e-12,
+              "120 BPM: repeats every 6000 samples, first area %.8f (%.0f dB), loop ratio %.7f (0.5)", area[0], VoicingConfig{}.echoReturnDb, area[1] / area[0]);
     }
     // 90 BPM delay 8000
     {
@@ -350,8 +351,10 @@ static void testVoicingStages() {
             if (uu == 0.0) CHECK(diff == 0.0, "EQ + width at u=0: exact (delayed) input (err %g)", diff);
             (void)mono;
         }
-        // width alone: mono fold-down is exact for every delta
-        Voicing v; v.prepare(F, 2, 512);
+        // width alone: mono fold-down is exact for every delta.  v1.6.0 ships no added width (widthMaxDb 0);
+        // the mechanism is still verified at the v1.5.0 calibration (0.12 dB).
+        VoicingConfig wc; wc.widthMaxDb = 0.12;
+        Voicing v; v.prepare(F, 2, 512, wc);
         VoicingTaps t; t.sat = false; t.echo = false; t.eq = false; v.setTaps(t);
         // a narrow stereo source (correlated, small side) so the guard allows width
         Sig n2(2, std::vector<double>(len));
@@ -370,7 +373,7 @@ static void testVoicingStages() {
         // side-heavy material (the owner's strings case): restraint
         Sig sh(2, std::vector<double>(len));
         for (size_t i = 0; i < len; ++i) { const double a = std::sin(2 * kPi * 1500 * i / F) * 0.3, b = std::sin(2 * kPi * 1500 * i / F + 2.6) * 0.3; sh[0][i] = a; sh[1][i] = b; }
-        Voicing v2; v2.prepare(F, 2, 512); v2.setTaps(t);
+        Voicing v2; v2.prepare(F, 2, 512, wc); v2.setTaps(t);
         Sig y2 = sh;
         for (size_t pos = 0; pos < len; pos += 512) { const int n = int(std::min<size_t>(512, len - pos)); double* ch[2] = {y2[0].data() + pos, y2[1].data() + pos}; v2.process(ch, 2, n, u.data() + pos, 120.0, false); }
         double s0 = 0, s1 = 0;
@@ -379,10 +382,16 @@ static void testVoicingStages() {
         // hard-left: no leak into the silent channel
         Sig hl(2, std::vector<double>(len, 0.0));
         for (size_t i = 0; i < len; ++i) hl[0][i] = 0.3 * std::sin(2 * kPi * 900 * i / F);
-        Voicing v3; v3.prepare(F, 2, 512); v3.setTaps(t);
+        Voicing v3; v3.prepare(F, 2, 512, wc); v3.setTaps(t);
         for (size_t pos = 0; pos < len; pos += 512) { const int n = int(std::min<size_t>(512, len - pos)); double* ch[2] = {hl[0].data() + pos, hl[1].data() + pos}; v3.process(ch, 2, n, u.data() + pos, 120.0, false); }
         double leak = 0; for (size_t i = 0; i < len; ++i) leak = std::max(leak, std::abs(hl[1][i]));
         CHECK(leak < 1e-6, "hard-left source at u=1: right channel stays silent (max %g)", leak);
+        // v1.6.0 default: the width stage adds nothing at full bend
+        Voicing v4; v4.prepare(F, 2, 512); v4.setTaps(t);
+        Sig y4 = n2;
+        for (size_t pos = 0; pos < len; pos += 512) { const int n = int(std::min<size_t>(512, len - pos)); double* ch[2] = {y4[0].data() + pos, y4[1].data() + pos}; v4.process(ch, 2, n, u.data() + pos, 120.0, false); }
+        double werr = 0; for (size_t i = Saturator::kDelay; i < len; ++i) for (int c = 0; c < 2; ++c) werr = std::max(werr, std::abs(y4[c][i] - n2[c][i - Saturator::kDelay]));
+        CHECK(werr == 0.0, "v1.6.0 default: width stage adds no side gain at u=1 (max diff %g)", werr);
     }
 }
 
