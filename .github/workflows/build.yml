@@ -67,9 +67,13 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Cry-v${{ env.CRY_VERSION }}-Windows-x64
+          name: Cry-v${{ env.CRY_VERSION }}-Windows-x64-Setup
+          path: installer/Cry-v${{ env.CRY_VERSION }}-Windows-x64-Setup.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cry-v${{ env.CRY_VERSION }}-Windows-x64-build-and-logs
           path: |
-            installer/Cry-v${{ env.CRY_VERSION }}-Windows-x64-Setup.exe
             installer/Cry-v${{ env.CRY_VERSION }}-Windows-x64-Setup.exe.sha256
             build/VST3/Release/Cry.vst3
             engine_tests.log
