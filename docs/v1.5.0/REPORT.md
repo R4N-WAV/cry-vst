@@ -128,7 +128,17 @@ Also not run: Cubase 14; Waves SoundShifter on the identical input (outstanding:
 
 ## 7. Candidate identity and verification
 
-Filled in from CI: see the run linked in the final hand-off. Commands:
+| Item | Value |
+|---|---|
+| Candidate commit | `cfede1847c0dcff8c89c1d7330b3680a77bf9d92` (branch `claude/confident-ritchie-ducnc6`; this report is a later docs-only commit) |
+| CI run | Actions run 47639517972: Windows x64 (MSVC) and Linux both green |
+| Installer | `Cry-v1.5.0-Windows-x64-Setup.exe`, 20,270,856 bytes, sha256 `8a45e2b89e3d1878f4cfd9052729f58c596971f0855ca6fbecc7abbed878ed04` (CI artifact "Cry-v1.5.0-Windows-x64-Setup") |
+| Windows CI (MSVC) | glide_tests 165/165, cry_tests_v150 49/49, SDK validator 47/47, glide_hosttest all passed (identity 1.5.0, class IDs unchanged, v1 state → MIX 100 %, ±1 cent measured ±1.0000), cry_exposure 12/12, bench 0 over-deadline (violin, p99 22–47 %) |
+| Linux CI | the same plus the editor smoke test and cry_uitest (real X11 input) |
+| Final null-sink soaks (Linux bundle from the same engine sources) | 60 min @ 48 kHz exact 0 HOLD: 172.8 M samples, max \|out − dry\| 0.0003, 0 non-finite, 0 HF excess. 30 min @ 44.1 kHz float-residue pitch, random blocks: 79.4 M samples, 0 non-finite, 0 HF excess. 30 min @ 96 kHz bend-and-return: 172.8 M samples, 0 non-finite, 0 HF excess, output back to the unity transfer after the return. |
+| Not yet | FL Studio wall-clock incident run (HOST_CHECKS §H), install/upgrade (§U), native menus (§C), owner listening |
+
+Commands:
 
 ```bash
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build && ./build/glide_tests && ./build/cry_tests_v150
