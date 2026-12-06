@@ -395,6 +395,10 @@ int main(int argc, char** argv) {
         // classify the client edges: black = host window showing through, backing = frame colour (28,52,120)
         auto edgeReport = [&](int w, int h, int& black, int& backing, int& total) {
             black = backing = total = 0;
+            // XGetImage fails with BadMatch when the window extends past the screen: say so instead of aborting
+            const int sw = DisplayWidth(dpy, DefaultScreen(dpy)), sh = DisplayHeight(dpy, DefaultScreen(dpy));
+            int rx = 0, ry = 0; ::Window ch = 0; XTranslateCoordinates(dpy, win, DefaultRootWindow(dpy), 0, 0, &rx, &ry, &ch);
+            if (rx < 0 || ry < 0 || rx + w > sw || ry + h > sh) { std::printf("  screen %dx%d is smaller than the %dx%d client: run Xvfb with -screen 0 1600x1200x24\n", sw, sh, w, h); total = -1; return; }
             XImage* im = XGetImage(dpy, win, 0, 0, unsigned(w), unsigned(h), AllPlanes, ZPixmap);
             if (!im) return;
             auto px = [&](int x, int y) { const unsigned long v = XGetPixel(im, x, y); return std::array<int, 3>{int((v >> 16) & 255), int((v >> 8) & 255), int(v & 255)}; };
@@ -427,7 +431,7 @@ int main(int argc, char** argv) {
             const bool hk = pf && pf->findParameter(int32(std::lround(Cry::Layout::kKnobCenter[0] * sc)), int32(std::lround(Cry::Layout::kKnobCenter[1] * sc)), pk) == kResultTrue;
             const bool hm = pf && pf->findParameter(int32(std::lround(Cry::Layout::kMixCenter[0] * sc)), int32(std::lround(Cry::Layout::kMixCenter[1] * sc)), pm) == kResultTrue;
             const bool hn = pf && pf->findParameter(int32(std::lround(150 * sc)), int32(std::lround(30 * sc)), pn) == kResultTrue;
-            CHECK(vr.getWidth() == ew && vr.getHeight() == eh && b == 0 && k == 0 && hk && pk == 0 && hm && pm == 5 && !hn,
+            CHECK(vr.getWidth() == ew && vr.getHeight() == eh && n > 0 && b == 0 && k == 0 && hk && pk == 0 && hm && pm == 5 && !hn,
                   "%3.0f %%: view %dx%d (want %dx%d), edge pixels unpainted %d / backing %d of %d; knob -> %u, MIX -> %u, bare panel -> none",
                   sc * 100, vr.getWidth(), vr.getHeight(), ew, eh, b, k, n, pk, pm);
             if (sc == 1.5) {   // a right-click at the scaled knob still opens the Pitch menu at the click point

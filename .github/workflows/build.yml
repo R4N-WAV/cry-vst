@@ -132,7 +132,7 @@ jobs:
       - name: Editor smoke test (opens/closes the editor twice under Xvfb)
         run: |
           xvfb-run -a ./build/bin/Release/glide_uishot build/VST3/Release/Cry.vst3 1 out
-          xvfb-run -a -s "-screen 0 900x900x24" ./build/bin/Release/cry_uitest build/VST3/Release/Cry.vst3
+          xvfb-run -a -s "-screen 0 1600x1200x24" ./build/bin/Release/cry_uitest build/VST3/Release/Cry.vst3
 
       - name: Callback-deadline harness (48 kHz / 512, this runner's CPU; not a DAW measurement)
         run: |
