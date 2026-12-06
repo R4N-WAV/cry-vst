@@ -39,10 +39,14 @@ private:
     void reclaimRetired();                    // non-audio thread
 
     glide::GlideProcessor engine_;
-    glide::AutomationLane pitchLane_{0.5}, timbreLane_{0.0};
+    glide::AutomationLane pitchLane_{0.5}, timbreLane_{0.0}, mixLane_{1.0};
     glide::DrawClock drawClock_;
-    std::vector<glide::AutomationPoint> pitchPts_, timbrePts_, scratch_, subP_, subT_;
-    std::vector<double> normBuf_, dawSt_, drawSt_, timbreBuf_, cmdSt_;
+    std::vector<glide::AutomationPoint> pitchPts_, timbrePts_, mixPts_, scratch_, subP_, subT_, subM_;
+    std::vector<double> normBuf_, dawSt_, drawSt_, timbreBuf_, cmdSt_, mixBuf_;
+    std::vector<float> zeros32_;
+    std::vector<double> zeros64_;
+    // transport continuity for the tape return (seek vs continuous play)
+    bool havePpq_ = false; double nextPpq_ = 0.0;
 
     // lock-free curve hand-over (UI -> audio): pending slot + retired slots
     glide::DrawCurve* activeCurve_ = nullptr;
@@ -57,7 +61,7 @@ private:
     double timbreNorm_ = 0.0;
     // state hand-off: setState (non-audio) -> audio thread, and mirrors for getState
     std::atomic<bool> stateDirty_{false};
-    std::atomic<double> pitchNormShared_{0.5}, timbreShared_{0.0};
+    std::atomic<double> pitchNormShared_{0.5}, timbreShared_{0.0}, mixShared_{1.0};
     std::atomic<int> modeShared_{0}, bypassShared_{0}, qualityShared_{1};
     double lastCmdSt_ = 0.0;
 

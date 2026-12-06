@@ -16,6 +16,19 @@ public:
     Steinberg::Vst::ParamValue toNormalized(Steinberg::Vst::ParamValue plain) const override;
 };
 
+// MIX: continuous 0..1, displayed as percent ("100 %"); parses "50", "50 %", "50%".
+class MixParameter : public Steinberg::Vst::Parameter {
+public:
+    MixParameter(Steinberg::Vst::ParamID id, Steinberg::int32 flags, const Steinberg::Vst::TChar* title);
+    void toString(Steinberg::Vst::ParamValue normValue, Steinberg::Vst::String128 string) const override;
+    bool fromString(const Steinberg::Vst::TChar* string, Steinberg::Vst::ParamValue& normValue) const override;
+    Steinberg::Vst::ParamValue toPlain(Steinberg::Vst::ParamValue v) const override { return 100.0 * v; }
+    Steinberg::Vst::ParamValue toNormalized(Steinberg::Vst::ParamValue plain) const override;
+};
+
+std::string formatPercent(double norm);
+bool parsePercent(const std::string& text, double& norm);
+
 // Text helpers shared by the parameter and the editor (exposed for tests).
 std::string formatSemitones(double st);
 bool parseSemitones(const std::string& text, double& st);

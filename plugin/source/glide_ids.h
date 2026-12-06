@@ -14,6 +14,7 @@ enum ParamIds : Steinberg::Vst::ParamID {
     kPitchId = 0,        // continuous, -12..+12 semitones, normalized u: p = 24u - 12
     kTimbreId = 1,       // FORMANT switch: 0 = FOLLOW (Sampled timbre), 1 = HOLD (Natural timbre)
     kBypassId = 3,       // IN/OUT: host bypass (latency preserved); 1 = OUT
+    kMixId = 5,          // MIX (v1.5.0): 0..1 linear dry/wet, default 1 = fully wet; old sessions load at 1
     kCurrentPitchId = 100,  // read-only: commanded pitch actually applied (for display)
     kStatusId = 101,        // read-only bit field, see StatusBits
 };

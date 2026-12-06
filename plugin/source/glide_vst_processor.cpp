@@ -33,7 +33,7 @@ tresult PLUGIN_API GlideVstProcessor::initialize(FUnknown* context) {
     if (res != kResultOk) return res;
     addAudioInput(STR16("Input"), SpeakerArr::kStereo);
     addAudioOutput(STR16("Output"), SpeakerArr::kStereo);
-    pitchPts_.reserve(1024); timbrePts_.reserve(1024); scratch_.reserve(1024); subP_.reserve(1024); subT_.reserve(1024);
+    pitchPts_.reserve(1024); timbrePts_.reserve(1024); mixPts_.reserve(1024); scratch_.reserve(1024); subP_.reserve(1024); subT_.reserve(1024); subM_.reserve(1024);
     return kResultOk;
 }
 
@@ -70,20 +70,22 @@ tresult PLUGIN_API GlideVstProcessor::setActive(TBool state) {
         engine_.setBypass(bypass_);
         engine_.reset();
         normBuf_.assign(maxBlock_, 0.5); dawSt_.assign(maxBlock_, 0.0); drawSt_.assign(maxBlock_, 0.0);
-        timbreBuf_.assign(maxBlock_, 0.0); cmdSt_.assign(maxBlock_, 0.0);
+        timbreBuf_.assign(maxBlock_, 0.0); cmdSt_.assign(maxBlock_, 0.0); mixBuf_.assign(maxBlock_, 1.0);
+        zeros32_.assign(maxBlock_, 0.f); zeros64_.assign(maxBlock_, 0.0);
         drawClock_.reset();
+        havePpq_ = false;
     }
     reclaimRetired();
     return AudioEffect::setActive(state);
 }
 
 tresult PLUGIN_API GlideVstProcessor::setProcessing(TBool state) {
-    if (state) engine_.reset();   // engine restarts from exact dry with retained parameters
+    if (state) { engine_.reset(); havePpq_ = false; }   // engine restarts from exact dry with retained parameters
     return kResultOk;
 }
 
 uint32 PLUGIN_API GlideVstProcessor::getLatencySamples() { return uint32(engine_.latencySamples()); }
-uint32 PLUGIN_API GlideVstProcessor::getTailSamples() { return uint32(engine_.latencySamples()); }
+uint32 PLUGIN_API GlideVstProcessor::getTailSamples() { return uint32(engine_.tailSamples()); }
 
 void GlideVstProcessor::publishCurve(glide::DrawCurve* c) {
     reclaimRetired();
@@ -128,7 +130,7 @@ tresult PLUGIN_API GlideVstProcessor::notify(IMessage* message) {
 tresult PLUGIN_API GlideVstProcessor::setState(IBStream* state) {
     ComponentState st;
     if (!st.read(state)) return kResultFalse;
-    pitchNormShared_ = st.pitchNorm; timbreShared_ = st.timbre;
+    pitchNormShared_ = st.pitchNorm; timbreShared_ = st.timbre; mixShared_ = st.mix;
     modeShared_ = 0; bypassShared_ = st.bypass; qualityShared_ = 1;   // Cry: DAW source, Max quality
     stateCurve_ = st.curve;
     publishCurve(new glide::DrawCurve(st.curve));
@@ -138,14 +140,14 @@ tresult PLUGIN_API GlideVstProcessor::setState(IBStream* state) {
 
 tresult PLUGIN_API GlideVstProcessor::getState(IBStream* state) {
     ComponentState st;
-    st.pitchNorm = pitchNormShared_; st.timbre = timbreShared_;
+    st.pitchNorm = pitchNormShared_; st.timbre = timbreShared_; st.mix = mixShared_;
     st.mode = modeShared_; st.bypass = bypassShared_; st.quality = qualityShared_;
     st.curve = stateCurve_;
     return st.write(state) ? kResultOk : kResultFalse;
 }
 
 void GlideVstProcessor::readParameters(ProcessData& data) {
-    pitchPts_.clear(); timbrePts_.clear();
+    pitchPts_.clear(); timbrePts_.clear(); mixPts_.clear();
     modeChangeOffset_ = -1;
     IParameterChanges* changes = data.inputParameterChanges;
     if (!changes) return;
@@ -165,6 +167,10 @@ void GlideVstProcessor::readParameters(ProcessData& data) {
             for (int32 k = 0; k < pc; ++k)
                 if (q->getPoint(k, off, v) == kResultOk && timbrePts_.size() < timbrePts_.capacity()) timbrePts_.push_back({off, v});
             break;
+        case kMixId:
+            for (int32 k = 0; k < pc; ++k)
+                if (q->getPoint(k, off, v) == kResultOk && mixPts_.size() < mixPts_.capacity()) mixPts_.push_back({off, v});
+            break;
         case kBypassId:
             if (q->getPoint(pc - 1, off, v) == kResultOk && std::isfinite(v)) bypass_ = v >= 0.5;
             break;
@@ -179,7 +185,7 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
 
     if (stateDirty_.exchange(false)) {
         mode_ = modeShared_.load(); bypass_ = bypassShared_.load() != 0; quality_ = qualityShared_.load();
-        pitchLane_.reset(pitchNormShared_.load()); timbreLane_.reset(timbreShared_.load());
+        pitchLane_.reset(pitchNormShared_.load()); timbreLane_.reset(timbreShared_.load()); mixLane_.reset(mixShared_.load());
     }
 
     readParameters(data);
@@ -188,12 +194,13 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
     engine_.setOffline(offline_);
 
     const int32 n = data.numSamples;
-    if (n <= 0 || data.numInputs < 1 || data.numOutputs < 1) {
-        // zero-sample flush: absorb parameter changes without advancing time
+    if (n <= 0 || data.numOutputs < 1 || !data.outputs) {
+        // zero-sample flush (or nothing to write to): absorb parameter changes without advancing time
         pitchLane_.render(pitchPts_, std::span<double>(), scratch_);
         timbreLane_.render(timbrePts_, std::span<double>(), scratch_);
+        mixLane_.render(mixPts_, std::span<double>(), scratch_);
         if (modeChangeOffset_ >= 0) mode_ = newMode_;
-        pitchNormShared_ = pitchLane_.current(); timbreShared_ = timbreLane_.current();
+        pitchNormShared_ = pitchLane_.current(); timbreShared_ = timbreLane_.current(); mixShared_ = mixLane_.current();
         modeShared_.store(mode_); bypassShared_.store(bypass_ ? 1 : 0); qualityShared_.store(quality_);
         return kResultOk;
     }
@@ -207,6 +214,26 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
         tr.hasTempo = (ctx->state & ProcessContext::kTempoValid) != 0;
         tr.tempo = ctx->tempo;
     }
+    // Tape return: validated quarter-note tempo and seek detection.  A jump of the musical
+    // position while playing is a seek unless it is the host's loop (cycle) wrapping to the
+    // cycle start, where the tail continues with the music.
+    {
+        double bpm = 0.0;
+        bool jumped = false;
+        if (const ProcessContext* ctx = data.processContext) {
+            if ((ctx->state & ProcessContext::kTempoValid) && std::isfinite(ctx->tempo) && ctx->tempo > 0.0) bpm = ctx->tempo;
+            if (tr.hasPosition && std::isfinite(tr.ppq) && tr.playing) {
+                if (havePpq_ && std::abs(tr.ppq - nextPpq_) > 1e-3) {
+                    const bool cycle = (ctx->state & ProcessContext::kCycleActive) && (ctx->state & ProcessContext::kCycleValid) &&
+                                       std::abs(tr.ppq - ctx->cycleStartMusic) < 1e-3 && std::abs(nextPpq_ - ctx->cycleEndMusic) < 1e-3;
+                    jumped = !cycle;
+                }
+                nextPpq_ = tr.ppq + (bpm > 0.0 ? double(n) * bpm / (60.0 * sampleRate_) : 0.0);
+                havePpq_ = bpm > 0.0;
+            } else havePpq_ = false;
+        }
+        engine_.setTransport(bpm, jumped);
+    }
 
     int32 done = 0;
     while (done < n) {
@@ -218,6 +245,9 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
         pitchLane_.render(subP_, std::span<double>(normBuf_.data(), m), scratch_);
         for (int32 i = 0; i < m; ++i) dawSt_[i] = cryNormToSt(normBuf_[i]);
         timbreLane_.render(subT_, std::span<double>(timbreBuf_.data(), m), scratch_);
+        subM_.clear();
+        for (auto& p : mixPts_) if (p.offset >= done && p.offset < done + m) subM_.push_back({p.offset - done, p.normalized});
+        mixLane_.render(subM_, std::span<double>(mixBuf_.data(), m), scratch_);
         glide::TransportInfo trs = tr;
         if (done > 0) trs.ppq = drawClock_.beat();
         drawClock_.render(*activeCurve_, trs, sampleRate_, std::span<double>(drawSt_.data(), m));
@@ -226,23 +256,40 @@ tresult PLUGIN_API GlideVstProcessor::process(ProcessData& data) {
             cmdSt_[i] = mode_ ? drawSt_[i] : dawSt_[i];   // one curve, never the sum
         }
         lastCmdSt_ = cmdSt_[m - 1];
-        AudioBusBuffers& in = data.inputs[0];
+        // v1.5.0: every output channel the host gave us is written on every call.  Input
+        // channels the host did not supply (narrower or missing input bus, null pointers)
+        // are processed as silence; output channels beyond the engine's are zeroed.
+        // (v1.1.0 left such output samples untouched, so stale host buffer content passed.)
+        AudioBusBuffers* in = (data.numInputs >= 1 && data.inputs) ? &data.inputs[0] : nullptr;
         AudioBusBuffers& out = data.outputs[0];
-        const int nch = std::min<int32>(std::min<int32>(in.numChannels, out.numChannels), 16);
+        const int outCh = std::clamp<int32>(out.numChannels, 0, 16);
+        const int nch = std::min(outCh, channels_);
+        const int inCh = in ? std::clamp<int32>(in->numChannels, 0, 16) : 0;
         if (data.symbolicSampleSize == kSample64) {
-            double* ip[16]; double* op[16];
-            for (int c = 0; c < nch; ++c) { ip[c] = in.channelBuffers64[c] + done; op[c] = out.channelBuffers64[c] + done; }
-            engine_.process<double>(ip, op, nch, m, cmdSt_.data(), timbreBuf_.data());
+            const double* ip[16]; double* op[16];
+            for (int c = 0; c < nch; ++c) {
+                const double* src = (c < inCh && in->channelBuffers64 && in->channelBuffers64[c]) ? in->channelBuffers64[c] + done : nullptr;
+                ip[c] = src ? src : zeros64_.data();
+                op[c] = (out.channelBuffers64 && out.channelBuffers64[c]) ? out.channelBuffers64[c] + done : nullptr;
+            }
+            engine_.process<double>(ip, op, nch, m, cmdSt_.data(), timbreBuf_.data(), mixBuf_.data());
+            for (int c = nch; c < outCh; ++c) if (out.channelBuffers64 && out.channelBuffers64[c]) std::fill(out.channelBuffers64[c] + done, out.channelBuffers64[c] + done + m, 0.0);
         } else {
-            float* ip[16]; float* op[16];
-            for (int c = 0; c < nch; ++c) { ip[c] = in.channelBuffers32[c] + done; op[c] = out.channelBuffers32[c] + done; }
-            engine_.process<float>(ip, op, nch, m, cmdSt_.data(), timbreBuf_.data());
+            const float* ip[16]; float* op[16];
+            for (int c = 0; c < nch; ++c) {
+                const float* src = (c < inCh && in->channelBuffers32 && in->channelBuffers32[c]) ? in->channelBuffers32[c] + done : nullptr;
+                ip[c] = src ? src : zeros32_.data();
+                op[c] = (out.channelBuffers32 && out.channelBuffers32[c]) ? out.channelBuffers32[c] + done : nullptr;
+            }
+            engine_.process<float>(ip, op, nch, m, cmdSt_.data(), timbreBuf_.data(), mixBuf_.data());
+            for (int c = nch; c < outCh; ++c) if (out.channelBuffers32 && out.channelBuffers32[c]) std::fill(out.channelBuffers32[c] + done, out.channelBuffers32[c] + done + m, 0.f);
         }
         done += m;
     }
     data.outputs[0].silenceFlags = 0;
     pitchNormShared_ = pitchLane_.current();
     timbreShared_ = timbreLane_.current();
+    mixShared_ = mixLane_.current();
     modeShared_.store(mode_); bypassShared_.store(bypass_ ? 1 : 0); qualityShared_.store(quality_);
 
     // overload status: processing > 90% of the block duration

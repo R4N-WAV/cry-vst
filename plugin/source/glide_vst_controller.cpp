@@ -91,6 +91,46 @@ bool PitchParameter::fromString(const TChar* string, ParamValue& v) const {
 ParamValue PitchParameter::toPlain(ParamValue v) const { return cryNormToSt(v); }
 ParamValue PitchParameter::toNormalized(ParamValue p) const { return cryStToNorm(p); }
 
+std::string formatPercent(double norm) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%.0f %%", std::round(std::clamp(norm, 0.0, 1.0) * 1000.0) / 10.0);
+    return buf;
+}
+
+bool parsePercent(const std::string& text, double& norm) {
+    std::string s;
+    for (char c : text) if (!std::isspace(static_cast<unsigned char>(c))) s.push_back(c == ',' ? '.' : c);
+    if (!s.empty() && s.back() == '%') s.pop_back();
+    if (s.empty()) return false;
+    const char* b = s.data(); const char* e = b + s.size();
+    if (*b == '+') ++b;
+    double v = 0.0;
+    auto res = std::from_chars(b, e, v);
+    if (res.ec != std::errc() || res.ptr != e || !std::isfinite(v)) return false;
+    norm = std::clamp(v / 100.0, 0.0, 1.0);
+    return true;
+}
+
+MixParameter::MixParameter(ParamID id, int32 flags, const TChar* title) {
+    info.id = id;
+    UString(info.title, str16BufferSize(String128)).assign(title);
+    UString(info.shortTitle, str16BufferSize(String128)).assign(STR16("Mix"));
+    UString(info.units, str16BufferSize(String128)).assign(STR16("%"));
+    info.stepCount = 0;
+    info.defaultNormalizedValue = 1.0;
+    info.flags = flags;
+    info.unitId = kRootUnitId;
+    setNormalized(1.0);
+}
+void MixParameter::toString(ParamValue v, String128 string) const { toTChar(formatPercent(v), string); }
+bool MixParameter::fromString(const TChar* string, ParamValue& v) const {
+    double n;
+    if (!parsePercent(toUtf8(string), n)) return false;
+    v = n;
+    return true;
+}
+ParamValue MixParameter::toNormalized(ParamValue plain) const { return std::clamp(plain / 100.0, 0.0, 1.0); }
+
 tresult PLUGIN_API GlideVstController::initialize(FUnknown* context) {
     const tresult res = EditController::initialize(context);
     if (res != kResultOk) return res;
@@ -100,6 +140,8 @@ tresult PLUGIN_API GlideVstController::initialize(FUnknown* context) {
     formant->appendString(STR16("Hold"));     // 1: formants held (natural timbre)
     parameters.addParameter(formant);
     parameters.addParameter(STR16("In/Out"), nullptr, 1, 0, ParameterInfo::kCanAutomate | ParameterInfo::kIsBypass, kBypassId);
+    // v1.5.0: appended after the v1.0.0 parameters so their indices are unchanged
+    parameters.addParameter(new MixParameter(kMixId, ParameterInfo::kCanAutomate, STR16("Mix")));
     auto* cur = new PitchParameter(kCurrentPitchId, ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden, STR16("Applied pitch"));
     parameters.addParameter(cur);
     parameters.addParameter(STR16("Status"), nullptr, 0, 0, ParameterInfo::kIsReadOnly | ParameterInfo::kIsHidden, kStatusId);
@@ -113,6 +155,7 @@ tresult PLUGIN_API GlideVstController::setComponentState(IBStream* state) {
     setParamNormalized(kPitchId, st.pitchNorm);
     setParamNormalized(kTimbreId, st.timbre >= 0.5 ? 1.0 : 0.0);
     setParamNormalized(kBypassId, st.bypass);
+    setParamNormalized(kMixId, st.mix);   // 1.0 for every pre-1.5.0 state
     return kResultOk;
 }
 

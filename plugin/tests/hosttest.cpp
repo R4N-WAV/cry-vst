@@ -174,9 +174,15 @@ int main(int argc, char** argv) {
             }
         });
         const int L = a.latency;
+        // v1.5.0: unity carries the faint base saturation, so the reference is the same
+        // plug-in at Pitch 0 (no event), not raw dry
+        Instance r;
+        r.open(module, 512, kRealtime);
+        auto y0 = r.run(x, nullptr);
+        r.close();
         int64_t first = -1;
         for (size_t i = L; i < len; ++i)
-            if (std::abs(double(y[0][i]) - double(x[0][i - L])) > 1e-6) { first = int64_t(i) - L; break; }
+            if (std::abs(double(y[0][i]) - double(y0[0][i])) > 1e-4) { first = int64_t(i) - L; break; }   // above the linear-phase saturation residual's pre-ring (< -80 dB)
         std::printf("  latency %d samples; first audible deviation at input sample %lld (block start %lld)\n", L, (long long)first, (long long)blk);
         // d[n] first becomes non-zero at n = offset(7) + 2: r[8] > 1 is integrated into d[9]
         CHECK(first == blk + 9, "pitch starts moving at block offset 8 (first output effect at +9), got +%lld", (long long)(first - blk));
@@ -294,6 +300,102 @@ int main(int argc, char** argv) {
         out->read(got, 12, nullptr);
         CHECK(size == 12 && got[2] == 3, "theme survives the round trip (%d)", got[2]);
         ms->release(); out->release();
+        a.close();
+    }
+
+    // ---- 7. v1.5.0: parameter list, MIX, migration of pre-1.5.0 states --------
+    std::printf("[v1.5.0 parameters and migration]\n");
+    {
+        Instance a;
+        a.open(module, 512, kRealtime);
+        const int32 np = a.ctrl->getParameterCount();
+        ParameterInfo pi{};
+        ParamID ids[8] = {}; int32 flags[8] = {};
+        for (int32 i = 0; i < np && i < 8; ++i) { a.ctrl->getParameterInfo(i, pi); ids[i] = pi.id; flags[i] = pi.flags; }
+        CHECK(ids[0] == 0 && ids[1] == 1 && ids[2] == 3, "v1.0.0 parameters keep their indices and IDs (0:%u 1:%u 2:%u)", ids[0], ids[1], ids[2]);
+        CHECK(ids[3] == 5 && (flags[3] & ParameterInfo::kCanAutomate), "MIX appended as index 3, ID 5, automatable");
+        a.ctrl->getParameterInfo(3, pi);
+        CHECK(pi.defaultNormalizedValue == 1.0, "MIX default 100%% (%g)", pi.defaultNormalizedValue);
+        a.ctrl->getParameterInfo(0, pi);
+        CHECK(pi.stepCount == 0 && pi.defaultNormalizedValue == 0.5, "Pitch stays continuous (stepCount %d), default 0 st", pi.stepCount);
+        // a v1 state (Cry 1.0.0 / 1.1.0 layout) loads with MIX = 100 %
+        auto* v1 = new MemoryStream;
+        {
+            const uint32 magic = 0x53595243, ver = 1; const double pitch = 0.5 - 3.27 / 24.0, timbre = 1.0;
+            const int32 mode = 0, byp = 0, qual = 1;
+            const auto blob = glide::DrawCurve::defaultCurve().serialize();
+            const uint32 bl = uint32(blob.size());
+            v1->write((void*)&magic, 4, nullptr); v1->write((void*)&ver, 4, nullptr);
+            v1->write((void*)&pitch, 8, nullptr); v1->write((void*)&timbre, 8, nullptr);
+            v1->write((void*)&mode, 4, nullptr); v1->write((void*)&byp, 4, nullptr); v1->write((void*)&qual, 4, nullptr);
+            v1->write((void*)&bl, 4, nullptr); v1->write((void*)blob.data(), int32(bl), nullptr);
+        }
+        v1->seek(0, IBStream::kIBSeekSet, nullptr);
+        CHECK(a.comp->setState(v1) == kResultOk, "processor loads a v1.1.0-format state");
+        v1->seek(0, IBStream::kIBSeekSet, nullptr);
+        CHECK(a.ctrl->setComponentState(v1) == kResultOk, "controller loads a v1.1.0-format state");
+        CHECK(a.ctrl->getParamNormalized(5) == 1.0, "old session: MIX = 100%%");
+        CHECK(std::abs(a.ctrl->getParamNormalized(0) - (0.5 - 3.27 / 24.0)) < 1e-15 && a.ctrl->getParamNormalized(1) == 1.0, "old session: Pitch -3.27 st and HOLD restored");
+        // the processor now writes v2 with MIX, and reads it back
+        auto* out = new MemoryStream;
+        a.run(std::vector<std::vector<float>>(2, std::vector<float>(1024, 0.f)), [&](int64_t start, int, ParameterChanges& ch) { if (start == 0) addPoint(ch, 5, 0, 0.35); });
+        a.comp->getState(out);
+        out->seek(0, IBStream::kIBSeekSet, nullptr);
+        Instance b; b.open(module, 512, kRealtime);
+        b.comp->setState(out); out->seek(0, IBStream::kIBSeekSet, nullptr); b.ctrl->setComponentState(out);
+        CHECK(std::abs(b.ctrl->getParamNormalized(5) - 0.35) < 1e-15, "MIX 35%% survives the state round trip");
+        String128 str; char s8[64];
+        auto txt = [&](ParamID id, double v) { b.ctrl->getParamStringByValue(id, v, str); int i = 0; for (; str[i] && i < 63; ++i) s8[i] = char(str[i]); s8[i] = 0; return std::string(s8); };
+        CHECK(txt(5, 0.35) == "35 %", "MIX display '%s'", s8);
+        ParamValue v = 0;
+        CHECK(b.ctrl->getParamValueByString(5, (TChar*)STR16("50%"), v) == kResultOk && v == 0.5, "MIX parses '50%%'");
+        v1->release(); out->release();
+        a.close(); b.close();
+    }
+
+    // ---- 8. one-cent resolution: text round trip and a measured frequency change ----
+    std::printf("[one cent]\n");
+    {
+        Instance a;
+        a.open(module, 512, kRealtime);
+        String128 str; char s8[64];
+        auto txt = [&](double v) { a.ctrl->getParamStringByValue(0, v, str); int i = 0; for (; str[i] && i < 63; ++i) s8[i] = char(str[i]); s8[i] = 0; return std::string(s8); };
+        auto parse = [&](const char16_t* t) { ParamValue v = -1; a.ctrl->getParamValueByString(0, (TChar*)t, v); return v; };
+        const struct { const char16_t* in; double st; const char* shown; } rt[] = {
+            {u"+0.01", 0.01, "+0.01 st"}, {u"-0.01", -0.01, "-0.01 st"}, {u"-3.27", -3.27, "-3.27 st"}, {u"12", 12.0, "+12.00 st"},
+            {u"-12", -12.0, "-12.00 st"}, {u"+6 ct", 0.06, "+0.06 st"}, {u"-327c", -3.27, "-3.27 st"}, {u"0", 0.0, "0.00 st"}};
+        for (const auto& r : rt) {
+            const double v = parse(r.in);
+            CHECK(std::abs(v - (r.st + 12.0) / 24.0) < 1e-15 && txt(v) == r.shown, "'%s' -> %.12f -> '%s'", r.shown, v, s8);
+        }
+        CHECK(parse(u"nan") == -1 && parse(u"inf") == -1 && parse(u"3 xyz") == -1, "rejects nan / inf / unknown units");
+        CHECK(txt(0.5 - 1e-9) == "0.00 st", "no '-0.00' (sign crossing)");
+        // a 1 kHz sine through the plug-in at +0.01 st and -0.01 st: measured frequency after settling
+        for (double cents : {+1.0, -1.0}) {
+            const size_t n = 48000 * 6;
+            std::vector<std::vector<float>> xs(2, std::vector<float>(n));
+            for (size_t i = 0; i < n; ++i) xs[0][i] = xs[1][i] = float(0.25 * std::sin(2 * std::numbers::pi * 1000.0 * double(i) / 48000.0));
+            Instance c; c.open(module, 512, kRealtime);
+            auto y = c.run(xs, [&](int64_t start, int, ParameterChanges& ch) { if (start == 0) addPoint(ch, 0, 0, (cents / 100.0 + 12.0) / 24.0); });
+            // phase slope by least squares over 3 s of analytic phase from quadrature demodulation at 1 kHz
+            const size_t a0 = 48000 * 2, b0 = 48000 * 5;
+            double sx = 0, sy = 0, sxx = 0, sxy = 0, prev = 0, unwrap = 0; size_t k = 0;
+            const size_t win = 480;   // 10 ms averages
+            for (size_t s = a0; s + win <= b0; s += win, ++k) {
+                double re = 0, im = 0;
+                for (size_t i = s; i < s + win; ++i) { const double ph = 2 * std::numbers::pi * 1000.0 * double(i) / 48000.0; re += y[0][i] * std::cos(ph); im -= y[0][i] * std::sin(ph); }
+                double ph = std::atan2(im, re);
+                if (k > 0) { double d = ph - prev; while (d > std::numbers::pi) d -= 2 * std::numbers::pi; while (d < -std::numbers::pi) d += 2 * std::numbers::pi; unwrap += d; }
+                prev = ph;
+                const double t = double(s) / 48000.0;
+                sx += t; sy += unwrap; sxx += t * t; sxy += t * unwrap;
+            }
+            const double slope = (double(k) * sxy - sx * sy) / (double(k) * sxx - sx * sx);   // rad/s offset from 1 kHz
+            const double f = 1000.0 + slope / (2 * std::numbers::pi);
+            const double measured = 1200.0 * std::log2(f / 1000.0);
+            CHECK(std::abs(measured - cents) < 0.05, "%+.0f cent: measured %.4f Hz = %+.4f cents (target %+.0f)", cents, f, measured, cents);
+            c.close();
+        }
         a.close();
     }
     std::printf("\n%s (%d failures)\n", gFail ? "FAILED" : "ALL PASSED", gFail);

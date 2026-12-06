@@ -100,11 +100,13 @@ Stats run(Inst& a, int64_t total, std::function<int(int64_t)> blockLen,
         for (int c = 0; c < 2; ++c) {
             const float* o = a.data.outputs[0].channelBuffers32[c];
             if (!o) continue;
+            int run = 0;   // a stale buffer matches the pre-fill on consecutive samples; chance matches do not
             for (int k = 0; k < n; ++k) {
                 const double y = o[k];
-                if (!std::isfinite(y)) { ++s.nonfinite; continue; }
+                if (!std::isfinite(y)) { ++s.nonfinite; run = 0; continue; }
                 s.maxAbs = std::max(s.maxAbs, std::abs(y));
-                if (y != 0.0 && std::abs(y - staleSine(pos + k)) < 1e-6) ++s.stale;
+                if (y != 0.0 && std::abs(y - staleSine(pos + k)) < 1e-6) { if (++run == 4) s.stale += 4; else if (run > 4) ++s.stale; }
+                else run = 0;
             }
         }
         pos += n; ++call;
