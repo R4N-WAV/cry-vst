@@ -1,0 +1,98 @@
+{
+ "01_violin_scoop_hold": {
+  "A": "v1.5.0",
+  "B": "v1.6.0",
+  "catch_A_A": false,
+  "gain_dB": {
+   "v1.5.0": 0.12,
+   "v1.6.0": 0.0
+  },
+  "fixture": "violin_scoop",
+  "formant": "Hold",
+  "curve": "fixtures/violin_scoop/curve.csv"
+ },
+ "02_violin_up3_hold": {
+  "A": "v1.5.0",
+  "B": "v1.6.0",
+  "catch_A_A": false,
+  "gain_dB": {
+   "v1.5.0": 0.14,
+   "v1.6.0": 0.0
+  },
+  "fixture": "violin_up3",
+  "formant": "Hold",
+  "curve": "fixtures/violin_up3/curve.csv"
+ },
+ "03_violin_up3_follow": {
+  "A": "v1.6.0",
+  "B": "v1.5.0",
+  "catch_A_A": false,
+  "gain_dB": {
+   "v1.5.0": 0.0,
+   "v1.6.0": 0.02
+  },
+  "fixture": "violin_up3",
+  "formant": "Follow",
+  "curve": "fixtures/violin_up3/curve.csv"
+ },
+ "04_flute_up_follow": {
+  "A": "v1.5.0",
+  "B": "v1.6.0",
+  "catch_A_A": false,
+  "gain_dB": {
+   "v1.5.0": 0.0,
+   "v1.6.0": 0.02
+  },
+  "fixture": "flute_up",
+  "formant": "Follow",
+  "curve": "fixtures/flute_up/curve.csv"
+ },
+ "05_808_up_hold": {
+  "A": "v1.5.0",
+  "B": "v1.6.0",
+  "catch_A_A": false,
+  "gain_dB": {
+   "v1.5.0": -0.5,
+   "v1.6.0": 1.23
+  },
+  "fixture": "bass808_up",
+  "formant": "Hold",
+  "curve": "fixtures/bass808_up/curve.csv"
+ },
+ "06_stereo_pad_hold": {
+  "A": "v1.6.0",
+  "B": "v1.5.0",
+  "catch_A_A": false,
+  "gain_dB": {
+   "v1.5.0": 0.07,
+   "v1.6.0": 0.0
+  },
+  "fixture": "stereo_guard",
+  "formant": "Hold",
+  "curve": "fixtures/stereo_guard/curve.csv"
+ },
+ "07_guitar_doublestop_hold": {
+  "A": "v1.5.0",
+  "B": "v1.6.0",
+  "catch_A_A": false,
+  "gain_dB": {
+   "v1.5.0": 0.0,
+   "v1.6.0": 0.13
+  },
+  "fixture": "guitar_doublestop",
+  "formant": "Hold",
+  "curve": "fixtures/guitar_doublestop/curve.csv"
+ },
+ "08_violin_scoop_hold_catch": {
+  "A": "v1.6.0",
+  "B": "v1.6.0",
+  "catch_A_A": true,
+  "gain_dB": {
+   "v1.5.0": 0.0,
+   "v1.6.0": 0.0
+  },
+  "fixture": "violin_scoop",
+  "formant": "Hold",
+  "curve": "fixtures/violin_scoop/curve.csv"
+ }
+}
