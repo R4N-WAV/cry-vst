@@ -52,7 +52,7 @@ VIAddVersionKey "LegalCopyright" "R4N-WAV"
 !define MUI_TEXTCOLOR "E8ECF4"
 
 !define MUI_WELCOMEPAGE_TITLE "Cry ${VERSION}"
-!define MUI_WELCOMEPAGE_TEXT "Cry is a pitch shifter in a small piece of hardware: PITCH (plus or minus 12 semitones), FORMANT (hold or follow) and IN/OUT.$\r$\n$\r$\nThis installs the Cry VST3 plug-in for all users into the standard VST3 folder. Close your DAW before continuing."
+!define MUI_WELCOMEPAGE_TEXT "Cry is an advanced pitch shifter in a small piece of hardware: PITCH (plus or minus 12 semitones), FORMANT (hold or follow), MIX and IN/OUT.$\r$\n$\r$\nThis installs the Cry VST3 plug-in for all users into the standard VST3 folder. Close your DAW before continuing."
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Cry.vst3 goes into this VST3 folder. Every VST3 host scans the default location; change it only if you keep plug-ins elsewhere."
 !define MUI_FINISHPAGE_TITLE "Cry is installed"
 !define MUI_FINISHPAGE_TEXT "Rescan plug-ins in your DAW and look for Cry (by R4N-WAV) under VST3 effects."

@@ -56,7 +56,7 @@ double db(double p) { return 10.0 * std::log10(std::max(p, 1e-30)); }
 int main(int argc, char** argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: cry_soak BUNDLE --in x.wav --seconds S ...\n"); return 2; }
     std::string bundle = argv[1], inPath, dump, blockSpec = "512", script = "none", formant = "hold";
-    double seconds = 420, rate = 48000, pitchNorm = 0.5, bpm = 120, loopBeats = 0, reportEvery = 30;
+    double seconds = 420, rate = 48000, pitchNorm = 0.5, bpm = 120, loopBeats = 0, reportEvery = 30, tol = 1e-6;
     int maxBlock = 4096;
     for (int i = 2; i < argc; ++i) {
         const std::string a = argv[i];
@@ -73,6 +73,7 @@ int main(int argc, char** argv) {
         else if (a == "--script") script = next();
         else if (a == "--dump") dump = next();
         else if (a == "--report") reportEvery = std::stod(next());
+        else if (a == "--tol") tol = std::stod(next());
         else { std::fprintf(stderr, "unknown option %s\n", a.c_str()); return 2; }
     }
     glide::WavData src;
@@ -181,7 +182,7 @@ int main(int argc, char** argv) {
                 const double e = std::abs(y - d);
                 if (e > maxErr) maxErr = e;
                 segErr = std::max(segErr, e); segAbs = std::max(segAbs, std::abs(y)); eErr += e * e;
-                if (e > 1e-6 && script == "none" && pitchNorm == 0.5) { ++mismatches; if (firstMismatch < 0) firstMismatch = ab; }
+                if (e > tol && script == "none" && pitchNorm == 0.5) { ++mismatches; if (firstMismatch < 0) firstMismatch = ab; }
                 eIn += double(d) * d; eOut += y * y;
                 const double hi = hpIn[c].run(d), ho = hpOut[c].run(y);
                 eHfIn += hi * hi; eHfOut += ho * ho;
@@ -212,7 +213,7 @@ int main(int argc, char** argv) {
     }
     const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - wall0).count();
     std::printf("SUMMARY samples=%lld seconds=%.3f blocks=%lld wall=%.1fs maxAbs=%.6f maxErrVsDry=%.3g nonfinite=%lld firstNonfinite=%lld "
-                "mismatches(>1e-6, exact-unity runs only)=%lld firstMismatch=%lld firstHfExcess=%lld worstHfExcessDb=%.2f\n",
+                "mismatches(>tol, exact-unity runs only)=%lld firstMismatch=%lld firstHfExcess=%lld worstHfExcessDb=%.2f\n",
                 (long long)pos, double(pos) / rate, (long long)nBlocks, wall, maxAbs, maxErr, (long long)nonfinite, (long long)firstNonfinite,
                 (long long)mismatches, (long long)firstMismatch, (long long)firstHf, worstHfExcess);
     if (!dump.empty() && !dumpBuf.empty()) {

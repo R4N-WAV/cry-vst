@@ -6,3 +6,7 @@ __pycache__/
 /listening/renders/
 /work/
 installer/*.exe
+
+# owner-private deliverables (engineering record, listening pack with owner audio, answer key): never pushed
+private_delivery/
+work/

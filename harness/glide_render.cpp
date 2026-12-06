@@ -239,10 +239,11 @@ int main(int argc, char** argv) {
         char buf[512];
         std::snprintf(buf, sizeof buf,
             "{\"latency\":%d,\"N\":%d,\"H\":%d,\"kernel\":\"%s\",\"frames\":%llu,\"identityFrames\":%llu,"
-            "\"regions\":%llu,\"peaks\":%llu,\"births\":%llu,\"onsets\":%llu}",
+            "\"regions\":%llu,\"peaks\":%llu,\"births\":%llu,\"onsets\":%llu,\"guardFaults\":%llu,\"guardUnityChecked\":%llu,\"routeSamples\":%llu}",
             L, proc.engine(proc.effectiveQuality()).config().fftSize, proc.engine(proc.effectiveQuality()).config().hop,
             kernel.c_str(), (unsigned long long)st.framesSynthesized, (unsigned long long)st.identityFrames,
-            (unsigned long long)st.regionsSynthesized, (unsigned long long)st.peaksTotal, (unsigned long long)st.birthsTotal, (unsigned long long)st.onsets);
+            (unsigned long long)st.regionsSynthesized, (unsigned long long)st.peaksTotal, (unsigned long long)st.birthsTotal, (unsigned long long)st.onsets,
+            (unsigned long long)proc.guard().stats().faults, (unsigned long long)proc.guard().stats().unityChecked, (unsigned long long)proc.diag().routeSamples);
         statsJson = buf;
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();

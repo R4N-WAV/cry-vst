@@ -10,6 +10,9 @@ inline constexpr int kKnobFrames = 97, kKnobCols = 10;
 inline constexpr int kKnobCenter[2] = {266, 88}, kKnobRadius = 36;
 inline constexpr int kButtonCenter[2] = {98, 140}, kButtonRadius = 16;
 inline constexpr int kSwitchCenter[2] = {438, 108};
+inline constexpr int kMixRect[4] = {424, 152, 452, 180};
+inline constexpr int kMixFrames = 53, kMixCols = 10;
+inline constexpr int kMixCenter[2] = {438, 166}, kMixHitRadius = 14;
 inline constexpr const char* kThemes[] = {"cobalt", "cerulean", "steel", "ultramarine"};
 inline constexpr int kThemeCount = 4;
 } // namespace Cry::Layout

@@ -51,7 +51,14 @@ public:
     void setTheme(int theme);                 // user changed it (secret switch): saved globally, project dirty
     std::function<void()> onThemeChanged;     // editor hook
 
+    // Private diagnostics: the last UI routing decision per control ("host-menu" / "local-menu").
+    void noteUiEvent(Steinberg::Vst::ParamID id, const char* what) { lastUiParam_ = id; lastUiEvent_ = what; }
+    const char* lastUiEvent() const { return lastUiEvent_; }
+    Steinberg::Vst::ParamID lastUiParam() const { return lastUiParam_; }
+
 private:
+    const char* lastUiEvent_ = "";
+    Steinberg::Vst::ParamID lastUiParam_ = 0;
     int latency_ = 0;
     int theme_ = 0;
 };

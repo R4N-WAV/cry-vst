@@ -1,5 +1,6 @@
 // Cry VST3 - editor: the rendered hardware panel (VSTGUI, bitmaps from the Blender scene).
 #pragma once
+#include "pluginterfaces/vst/ivstplugview.h"
 #include "public.sdk/source/vst/vstguieditor.h"
 #include "vstgui/vstgui.h"
 
@@ -7,7 +8,11 @@ namespace Glide {
 
 class GlideVstController;
 
-class CryEditor : public Steinberg::Vst::VSTGUIEditor, public VSTGUI::IControlListener, public VSTGUI::IKeyboardHook {
+// Implements IParameterFinder so hosts can map a mouse position to the parameter under it.
+class CryEditor : public Steinberg::Vst::VSTGUIEditor,
+                  public Steinberg::Vst::IParameterFinder,
+                  public VSTGUI::IControlListener,
+                  public VSTGUI::IKeyboardHook {
 public:
     explicit CryEditor(GlideVstController* controller);
     ~CryEditor() override;
@@ -17,15 +22,35 @@ public:
     void valueChanged(VSTGUI::CControl* control) override;
     void onKeyboardEvent(VSTGUI::KeyboardEvent& event, VSTGUI::CFrame* frame) override;
 
+    // IParameterFinder
+    Steinberg::tresult PLUGIN_API findParameter(Steinberg::int32 xPos, Steinberg::int32 yPos, Steinberg::Vst::ParamID& resultTag) override;
+
+    // Shared by every control (called from the mouse router before any drag/toggle starts):
+    // the host's own menu for the control's parameter (IComponentHandler3), else local actions.
+    void openContextMenu(VSTGUI::CControl* control, VSTGUI::CPoint where);
+    // Exact edits from the controls (double precision, one bounded gesture each).
+    void beginGesture(Steinberg::Vst::ParamID id);
+    void perform(Steinberg::Vst::ParamID id, double normalized);
+    void endGesture(Steinberg::Vst::ParamID id);
+    double paramNormalized(Steinberg::Vst::ParamID id) const;
+    void startTextEntry(VSTGUI::CControl* control);
+
+    DELEGATE_REFCOUNT(Steinberg::Vst::VSTGUIEditor)
+    Steinberg::tresult PLUGIN_API queryInterface(const Steinberg::TUID iid, void** obj) override;
+
 private:
     void loadTheme(int theme);
     void refresh();
+    void finishTextEntry(bool commit);
 
     GlideVstController* controller_;
     VSTGUI::SharedPointer<VSTGUI::CVSTGUITimer> timer_;
     VSTGUI::CControl* knob_ = nullptr;
     VSTGUI::CControl* inout_ = nullptr;
     VSTGUI::CControl* switch_ = nullptr;
+    VSTGUI::CControl* mix_ = nullptr;
+    VSTGUI::CTextEdit* textEdit_ = nullptr;
+    Steinberg::Vst::ParamID textParam_ = 0;
     int theme_ = -1;
     char typedKey_ = 0;   // letter key the editor saw go down and not yet up
 };
