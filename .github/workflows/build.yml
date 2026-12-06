@@ -82,16 +82,17 @@ jobs:
             bench.log
 
       - name: Publish the installer as a GitHub release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/claude/admiring-wright-hiuker'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/claude/beautiful-cannon-lugmeg'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$CRY_VERSION"
           gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
-          gh release create "$TAG" "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe" "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe.sha256" --target "$GITHUB_SHA" \
+          SUM=$(sha256sum "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe" | cut -d' ' -f1)
+          gh release create "$TAG" "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe" --target "$GITHUB_SHA" --prerelease \
             --title "Cry v$CRY_VERSION" \
-            --notes "Cry v$CRY_VERSION for Windows (64-bit VST3). Run Cry-v$CRY_VERSION-Windows-x64-Setup.exe; it installs Cry.vst3 into C:\\Program Files\\Common Files\\VST3. Built by CI from $GITHUB_SHA (SDK validator and host harness passed in the same run)."
+            --notes "Cry v$CRY_VERSION for Windows (64-bit VST3). Close your DAW, then run Cry-v$CRY_VERSION-Windows-x64-Setup.exe. It installs Cry.vst3 into C:\\Program Files\\Common Files\\VST3 and replaces 1.0.0 in place. SHA-256: $SUM. Built by CI from $GITHUB_SHA; the SDK validator and host harness passed in the same run. Pre-release: FL Studio checks and listening are pending."
 
   linux:
     name: Linux x64 - build, engine tests, SDK validator, host harness, editor smoke test
