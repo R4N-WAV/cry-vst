@@ -1,0 +1,147 @@
+{
+ "seed": 4103178889,
+ "latency_removed_samples": 6143,
+ "target_lufs": -20.0,
+ "items": {
+  "01_violin_scoop": {
+   "labels": {
+    "A": "v100",
+    "B": "v110",
+    "C": "exact"
+   },
+   "fixture": "violin_up3",
+   "gesture": "scoop",
+   "gesture_def": "fast scoop: 0 -> +3 st in 100 ms, hold 400 ms, back to 0 in 100 ms, rest 400 ms; repeats each second",
+   "formant": "follow",
+   "source": "fixtures/violin_up3/source.wav (SYNTHETIC)",
+   "note": "exposed violin A4 with vibrato and bow noise",
+   "gain_db": {
+    "DRY": -1.1816607978972051,
+    "A": -1.1722624575435392,
+    "B": -1.1707795667063263,
+    "C": -1.1708357277478252
+   },
+   "item_trim_db": 0.0
+  },
+  "02_violin_sweep": {
+   "labels": {
+    "A": "v100",
+    "B": "v110",
+    "C": "exact"
+   },
+   "fixture": "violin_up3",
+   "gesture": "sweep",
+   "gesture_def": "continuous triangle -3 .. +3 st, 3 st/s, through zero; 4 s period",
+   "formant": "follow",
+   "source": "fixtures/violin_up3/source.wav (SYNTHETIC)",
+   "note": "exposed violin A4",
+   "gain_db": {
+    "DRY": -1.1816607978972051,
+    "A": -1.1126060011277301,
+    "B": -1.112505114973303,
+    "C": -1.1125995554105756
+   },
+   "item_trim_db": 0.0
+  },
+  "03_violin_scoop_HOLD": {
+   "labels": {
+    "A": "v110",
+    "B": "v100",
+    "C": "exact"
+   },
+   "fixture": "violin_up3",
+   "gesture": "scoop",
+   "gesture_def": "fast scoop: 0 -> +3 st in 100 ms, hold 400 ms, back to 0 in 100 ms, rest 400 ms; repeats each second",
+   "formant": "hold",
+   "source": "fixtures/violin_up3/source.wav (SYNTHETIC)",
+   "note": "violin, FORMANT on HOLD",
+   "gain_db": {
+    "DRY": -1.1816607978972051,
+    "A": -1.0658410071607816,
+    "B": -1.0673612457493893,
+    "C": -1.065895239798394
+   },
+   "item_trim_db": 0.0
+  },
+  "04_flute_scoop": {
+   "labels": {
+    "A": "v100",
+    "B": "exact",
+    "C": "v110"
+   },
+   "fixture": "flute_up",
+   "gesture": "scoop",
+   "gesture_def": "fast scoop: 0 -> +3 st in 100 ms, hold 400 ms, back to 0 in 100 ms, rest 400 ms; repeats each second",
+   "formant": "follow",
+   "source": "fixtures/flute_up/source.wav (SYNTHETIC)",
+   "note": "soft flute D5 with breath",
+   "gain_db": {
+    "DRY": 0.2988024779354211,
+    "A": 0.2856801694062981,
+    "B": 0.28810694688215255,
+    "C": 0.2881472881140045
+   },
+   "item_trim_db": 0.0
+  },
+  "05_flute_toggle": {
+   "labels": {
+    "A": "v100",
+    "B": "exact",
+    "C": "v110"
+   },
+   "fixture": "flute_up",
+   "gesture": "toggle",
+   "gesture_def": "steps: 0 st for 1 s, +3 st for 1 s, repeating",
+   "formant": "follow",
+   "source": "fixtures/flute_up/source.wav (SYNTHETIC)",
+   "note": "flute, abrupt 0/+3 steps",
+   "gain_db": {
+    "DRY": 0.2988024779354211,
+    "A": 0.27871529141402807,
+    "B": 0.279636325003843,
+    "C": 0.27966949862431956
+   },
+   "item_trim_db": 0.0
+  },
+  "06_808_scoop": {
+   "labels": {
+    "A": "exact",
+    "B": "v100",
+    "C": "v110"
+   },
+   "fixture": "bass808_up",
+   "gesture": "scoop",
+   "gesture_def": "fast scoop: 0 -> +3 st in 100 ms, hold 400 ms, back to 0 in 100 ms, rest 400 ms; repeats each second",
+   "formant": "follow",
+   "source": "fixtures/bass808_up/source.wav (SYNTHETIC)",
+   "note": "41 Hz 808",
+   "gain_db": {
+    "DRY": -4.38160791708566,
+    "A": -4.91656492540756,
+    "B": -4.916315205562528,
+    "C": -4.916541021967586
+   },
+   "item_trim_db": 0.0
+  },
+  "07_808_toggle": {
+   "labels": {
+    "A": "v100",
+    "B": "v110",
+    "C": "exact"
+   },
+   "fixture": "bass808_up",
+   "gesture": "toggle",
+   "gesture_def": "steps: 0 st for 1 s, +3 st for 1 s, repeating",
+   "formant": "follow",
+   "source": "fixtures/bass808_up/source.wav (SYNTHETIC)",
+   "note": "808, abrupt 0/+3 steps",
+   "gain_db": {
+    "DRY": -4.38160791708566,
+    "A": -4.9464863530975824,
+    "B": -4.945126712930857,
+    "C": -4.945151479632013
+   },
+   "item_trim_db": 0.0
+  }
+ }
+}

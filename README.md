@@ -1,4 +1,4 @@
-# Cry: VST3 pitch shifter (1.0.0)
+# Cry: VST3 pitch shifter (1.1.0)
 
 Cry is a small piece of hardware in a VST3: **PITCH** (±12 semitones, continuous), **FORMANT** (FOLLOW: formants move with the pitch, the sampled timbre; HOLD: formants held, the natural timbre) and **IN/OUT**. It always runs the engine at its highest quality, so what you hear is what the export renders.
 
@@ -6,13 +6,23 @@ The panel is rendered in Blender (Cycles) from `ui/src/scene.py`; the plug-in dr
 
 ![Cry](docs/screenshots/cry_editor.png)
 
-**Status.** It builds and passes the Steinberg validator and the in-process host harness on Windows and Linux. The sound has not been accepted: only the owner's listening can do that. FL Studio and Cubase checks are **pending** (`docs/HOST_CHECKS.md`).
+**Status (1.1.0).** It builds and passes the Steinberg validator, the in-process host harness and the engine tests on Windows (CI) and Linux.
+- **CPU.** Bending is about 5× cheaper than in 1.0.0: one-cent-bend callbacks are 0 over the deadline, where 1.0.0 missed every one. The engineering target (p99 ≤ 20% of the 48 kHz/512 deadline) is **not yet met** on the test machines (p99 13–52%).
+- **Host and listening.** FL Studio / Cubase checks and the owner's listening are **pending**.
+
+Details are in `docs/v1.1.0/REPORT.md`. The checklist is `docs/v1.1.0/HOST_CHECKS.md`.
+
+### What's new in 1.1.0
+
+- **Much lower CPU while bending:** all spectral regions are synthesised through a few shared transforms instead of one transform each. Pitch, formant and latency behaviour are unchanged.
+- **Phase fix:** a stale-phasor error in the 1.0.0 synthesis is fixed, and the return to 0 st is smoother.
+- **IN/OUT off:** no more dark rectangle around the button.
+- **FORMANT lever:** one pivot, a straight lever, clearly left (HOLD) or right (FOLLOW).
+- **Installer:** 1.1.0 installs over 1.0.0 in place, keeping the same `Cry.vst3`, plug-in identity and projects. If a DAW has Cry open, it asks you to close it rather than half-replacing it.
 
 ## Download (Windows 64-bit)
 
-**[Cry-1.0.0-Windows-Setup.exe](https://github.com/R4N-WAV/cry-vst/releases/latest)**: it's on the latest release. The installer puts `Cry.vst3` into `C:\Program Files\Common Files\VST3`; then rescan plug-ins in your DAW. Uninstall it from *Apps & features*.
-
-CI builds the installer on every push (`.github/workflows/build.yml`, job *Windows x64*); the run's artifact **Cry-windows-x64** also holds the bare bundle and the test logs.
+**`Cry-v1.1.0-Windows-x64-Setup.exe`**: from the CI run's artifact **Cry-v1.1.0-Windows-x64** (job *Windows x64*), or from the release once it is published. It comes with a `.sha256` file. The installer puts `Cry.vst3` into `C:\Program Files\Common Files\VST3`, replacing 1.0.0 in place. Rescan plug-ins in your DAW. Uninstall it from *Apps & features*.
 
 ## Controls
 
