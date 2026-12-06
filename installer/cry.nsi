@@ -97,7 +97,7 @@ Section "Cry VST3" SecMain
     ClearErrors
     Rename "$INSTDIR\Cry.vst3" "$INSTDIR\Cry.vst3.old"
     ${If} ${Errors}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "Cry.vst3 is in use. Close every DAW or plug-in scanner that has Cry loaded, then click Retry.$\r$\n$\r$\nCancel leaves the installed Cry unchanged." IDRETRY retry
+      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION /SD IDCANCEL "Cry.vst3 is in use. Close every DAW or plug-in scanner that has Cry loaded, then click Retry.$\r$\n$\r$\nCancel leaves the installed Cry unchanged." IDRETRY retry
       RMDir /r "$INSTDIR\Cry.vst3.new"
       Abort "Cry.vst3 is in use; the installed version was left unchanged."
     ${EndIf}
@@ -122,6 +122,7 @@ Section "Cry VST3" SecMain
   WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "$PROGRAMFILES64\Cry\cry.ico"
   WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR\Cry.vst3"
   WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" '"$PROGRAMFILES64\Cry\Uninstall Cry.exe"'
+  WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"$PROGRAMFILES64\Cry\Uninstall Cry.exe" /S'
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
 SectionEnd

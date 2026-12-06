@@ -1,0 +1,48 @@
+{
+  "releases": [
+    {
+      "mode": "annotate",
+      "tag": "v1.0.0",
+      "rename": {
+        "Cry-1.0.0-Windows-Setup.exe": "Cry-1.0.0-Windows-x64-Setup.exe"
+      },
+      "installer": "Cry-1.0.0-Windows-x64-Setup.exe",
+      "bundleFromInstaller": true,
+      "manifest": {
+        "product-id": "r4n.cry",
+        "display-name": "Cry",
+        "description": "Pitch shifter in a small piece of hardware: PITCH (plus or minus 12 semitones), FORMANT (hold or follow) and IN/OUT.",
+        "category": "Effect",
+        "version": "1.0.0",
+        "channel": "stable",
+        "repo": "R4N-WAV/cry-vst",
+        "commit": "86d4217a630c2d30135af759c5d694da86a5cc49",
+        "family": "nsis",
+        "uninstall-key": "Cry",
+        "bundle-name": "Cry.vst3"
+      }
+    },
+    {
+      "mode": "annotate",
+      "tag": "v1.1.0",
+      "rename": {
+        "Cry-v1.1.0-Windows-x64-Setup.exe": "Cry-1.1.0-Windows-x64-Setup.exe"
+      },
+      "installer": "Cry-1.1.0-Windows-x64-Setup.exe",
+      "bundleFromInstaller": true,
+      "manifest": {
+        "product-id": "r4n.cry",
+        "display-name": "Cry",
+        "description": "Pitch shifter in a small piece of hardware: PITCH (plus or minus 12 semitones), FORMANT (hold or follow) and IN/OUT.",
+        "category": "Effect",
+        "version": "1.1.0",
+        "channel": "beta",
+        "repo": "R4N-WAV/cry-vst",
+        "commit": "28f59474a04136ac6f2380e125c8ee636c71ce90",
+        "family": "nsis",
+        "uninstall-key": "Cry",
+        "bundle-name": "Cry.vst3"
+      }
+    }
+  ]
+}
