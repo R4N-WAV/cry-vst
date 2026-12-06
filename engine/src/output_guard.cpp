@@ -20,13 +20,13 @@ constexpr int kFadeBack = 480;  // samples to cross back from dry after recovery
 void OutputGuard::prepare(double sampleRate, int channels, int maxBlock, int latency, int coreLatency, double satK, double satA0) {
     F_ = sampleRate; channels_ = std::max(1, channels); maxBlock_ = std::max(1, maxBlock);
     latency_ = latency; coreLatency_ = coreLatency; satA0_ = satA0;
-    ringLen_ = latency + maxBlock_ + 2;
+    ringLen_ = latency + maxBlock_ + kWarm + 2;
     ring_.assign(channels_, std::vector<double>(size_t(ringLen_), 0.0));
     dryBlk_.assign(channels_, std::vector<double>(size_t(maxBlock_), 0.0));
     expBlk_.assign(channels_, std::vector<double>(size_t(maxBlock_), 0.0));
     sat_.prepare(channels_, satK);
-    satAlpha_.assign(size_t(maxBlock_), satA0);
-    satIn_.assign(size_t(maxBlock_), 0.0);
+    satAlpha_.assign(size_t(maxBlock_ + kWarm), satA0);
+    warm_.assign(size_t(maxBlock_ + kWarm), 0.0);
     lastSafe_.assign(channels_, 0.0);
     peakDecay_ = std::exp(-1.0 / (3.0 * F_));
     recoveryLen_ = latency + int(0.1 * F_);
@@ -64,9 +64,8 @@ void OutputGuard::capture(const double* const* in, int nch, int n) {
             expBlk_[size_t(c)][size_t(i)] = cIdx >= 0 ? ring_[size_t(c)][size_t(cIdx % ringLen_)] : 0.0;
         }
     }
-    // independent expected wet at unity: own saturator, base alpha
-    for (int c = 0; c < channels_; ++c) sat_.process(c, expBlk_[size_t(c)].data(), expBlk_[size_t(c)].data(), satAlpha_.data(), n);
     inCount_ += n;
+    expReady_ = false;   // the expected unity transfer is computed in validate(), only when needed
 }
 
 double OutputGuard::dry(int ch, int i) const noexcept { return dryBlk_[size_t(ch)][size_t(i)]; }
@@ -77,6 +76,25 @@ uint32_t OutputGuard::validate(double* const* staged, int nch, int n, const uint
     const double bound = 6.0 * peakHold_ + 0.05;
     double outPk = 0.0, outE = 0.0, inPk = 0.0;
     nch = std::min(nch, channels_);
+    bool anyUnity = false;
+    for (int i = 0; unity && i < n; ++i) if (unity[i]) { anyUnity = true; break; }
+    if (anyUnity && satTap && !expReady_) {
+        // Independent expected wet at unity: the guard's own saturator, base alpha, run from a reset state
+        // over kWarm samples of the guard's own input history before the block. The oversampling FIRs have
+        // finite memory (< kWarm samples), so this equals a continuously running instance exactly.
+        const int64_t first = inCount_ - n - coreLatency_ - kWarm;
+        for (int c = 0; c < channels_; ++c) {
+            double* w = warm_.data();
+            for (int i = 0; i < kWarm + n; ++i) {
+                const int64_t idx = first + i;
+                w[i] = idx >= 0 ? ring_[size_t(c)][size_t(idx % ringLen_)] : 0.0;
+            }
+            sat_.reset();
+            sat_.process(c, w, w, satAlpha_.data(), kWarm + n);
+            std::copy(w + kWarm, w + kWarm + n, expBlk_[size_t(c)].begin());
+        }
+        expReady_ = true;
+    }
     for (int c = 0; c < nch; ++c) {
         const double* y = staged[c];
         const double* d = dryBlk_[size_t(c)].data();

@@ -102,7 +102,9 @@ private:
     double detHiA_ = 0, detAllA_ = 0, detAtk_ = 0, detRel_ = 0;
     std::vector<double> dHp1x_, dHp1y_;
     double pHi_ = 0, pAll_ = 0, eqC_ = 0.5;
-    double gBell_ = 0, gShelf_ = 0, ctlA_ = 0;
+    double gBell_ = 0, gShelf_ = 0, ctlA_ = 0, kbDb_ = 0, ksDb_ = 0, kb_ = 0, ks_ = 0;
+    uint32_t ctlTick_ = 0, wTick_ = 0;
+    double wGuard_ = 0.0;
     // tape
     std::vector<std::vector<double>> line_;
     std::vector<double> tapeLp_;

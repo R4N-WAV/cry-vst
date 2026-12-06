@@ -72,7 +72,9 @@ private:
     int ringLen_ = 0;
     std::vector<std::vector<double>> dryBlk_, expBlk_;   // aligned dry and expected unity transfer
     Saturator sat_;
-    std::vector<double> satAlpha_, satIn_;
+    static constexpr int kWarm = 64;   // > the saturator's FIR memory in base samples
+    std::vector<double> satAlpha_, warm_;
+    bool expReady_ = false;
     double satA0_ = 0.012;
     double peakHold_ = 0.0, peakDecay_ = 0.0;
     std::vector<double> lastSafe_;

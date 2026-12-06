@@ -42,8 +42,8 @@ void Saturator::prepare(int channels, double k) {
         h_[i] = sinc * w; sum += h_[i];
     }
     for (auto& v : h_) v /= sum;   // unit DC gain at the 4x rate
-    upHist_.assign(channels, std::vector<double>(kSatTaps / kOS + 2, 0.0));
-    dnHist_.assign(channels, std::vector<double>(kSatTaps, 0.0));
+    upHist_.assign(channels, std::vector<double>(2 * (kSatTaps / kOS + 2), 0.0));   // mirrored
+    dnHist_.assign(channels, std::vector<double>(2 * kSatTaps, 0.0));
     direct_.assign(channels, std::vector<double>(kDelay + 1, 0.0));
     upPos_.assign(channels, 0); dnPos_.assign(channels, 0); dPos_.assign(channels, 0);
 }
@@ -56,28 +56,31 @@ void Saturator::reset() {
 }
 
 void Saturator::process(int ch, const double* in, double* out, const double* alpha, int n) {
+    // Histories are stored twice (mirror) so every FIR reads one contiguous span: no modulo per tap.
     auto& uh = upHist_[ch]; auto& dh = dnHist_[ch]; auto& dl = direct_[ch];
-    const int UH = int(uh.size()), DH = int(dh.size()), DL = int(dl.size());
+    const int UH = int(uh.size()) / 2, DH = int(dh.size()) / 2, DL = int(dl.size());
     int up = upPos_[ch], dp = dnPos_[ch], pp = dPos_[ch];
     const double invK = 1.0 / k_;
+    const double* h = h_.data();
     for (int i = 0; i < n; ++i) {
         const double x = in[i];
-        // base-rate history (newest at up)
-        up = (up + 1) % UH; uh[up] = x;
-        // 4 interpolated samples: v[p] = kOS * sum_j h[p + kOS j] x[m - j]
+        up = up + 1 == UH ? 0 : up + 1;
+        uh[size_t(up)] = x; uh[size_t(up + UH)] = x;
+        const double* xr = &uh[size_t(up + UH)];   // xr[-j] = x[m - j]
         for (int p = 0; p < kOS; ++p) {
             double v = 0.0;
-            for (int j = 0, t = p; t < kSatTaps; ++j, t += kOS) v += h_[t] * uh[(up - j + UH) % UH];
+            for (int j = 0, t = p; t < kSatTaps; ++j, t += kOS) v += h[t] * xr[-j];
             v *= kOS;
             const double r = std::tanh(k_ * v) * invK - v;   // nonlinear difference h(v) - v
-            dp = (dp + 1) % DH; dh[dp] = r;
+            dp = dp + 1 == DH ? 0 : dp + 1;
+            dh[size_t(dp)] = r; dh[size_t(dp + DH)] = r;
         }
-        // decimate (output phase aligned with the newest sample)
+        const double* rr = &dh[size_t(dp + DH)];
         double res = 0.0;
-        for (int t = 0; t < kSatTaps; ++t) res += h_[t] * dh[(dp - t + DH) % DH];
-        // direct path delayed by kDelay
-        pp = (pp + 1) % DL; dl[pp] = x;
-        const double dx = dl[(pp + 1) % DL];
+        for (int t = 0; t < kSatTaps; ++t) res += h[t] * rr[-t];
+        pp = pp + 1 == DL ? 0 : pp + 1;
+        dl[size_t(pp)] = x;
+        const double dx = dl[size_t(pp + 1 == DL ? 0 : pp + 1)];
         out[i] = dx + alpha[i] * res;
     }
     upPos_[ch] = up; dnPos_[ch] = dp; dPos_[ch] = pp;
@@ -120,13 +123,13 @@ void Voicing::reset() {
     std::fill(bz1_.begin(), bz1_.end(), 0.0); std::fill(bz2_.begin(), bz2_.end(), 0.0);
     std::fill(sx1_.begin(), sx1_.end(), 0.0); std::fill(sy1_.begin(), sy1_.end(), 0.0);
     std::fill(dHp1x_.begin(), dHp1x_.end(), 0.0); std::fill(dHp1y_.begin(), dHp1y_.end(), 0.0);
-    pHi_ = pAll_ = 0.0; eqC_ = 0.5; gBell_ = gShelf_ = 0.0;
+    pHi_ = pAll_ = 0.0; eqC_ = 0.5; gBell_ = gShelf_ = 0.0; kbDb_ = ksDb_ = 0.0; kb_ = ks_ = 0.0; ctlTick_ = 0;
     for (auto& l : line_) std::fill(l.begin(), l.end(), 0.0);
     std::fill(tapeLp_.begin(), tapeLp_.end(), 0.0);
     wpos_ = 0; delaySamples_ = 0.0; lastBpm_ = 0.0; retGain_ = 0.0; echoLive_ = false; zeroRun_ = 0;
     std::fill(wSx1_.begin(), wSx1_.end(), 0.0); std::fill(wSy1_.begin(), wSy1_.end(), 0.0);
     std::fill(wMx1_.begin(), wMx1_.end(), 0.0); std::fill(wMy1_.begin(), wMy1_.end(), 0.0);
-    pS_ = pM_ = 0.0; delta_ = 0.0;
+    pS_ = pM_ = 0.0; delta_ = 0.0; wGuard_ = 0.0; wTick_ = 0;
     probe_ = VoicingProbe{};
 }
 
@@ -218,16 +221,19 @@ void Voicing::process(double* const* ch, int nch, int n, const double* uIn, doub
             if (pa > 1e-12) {   // freeze in near silence
                 pHi_ += (ph > pHi_ ? detAtk_ : detRel_) * (ph - pHi_);
                 pAll_ += (pa > pAll_ ? detAtk_ : detRel_) * (pa - pAll_);
-                const double frac = pHi_ / (pAll_ + 1e-20);
-                eqC_ = std::clamp((10.0 * std::log10(frac + 1e-12) + 35.0) / 20.0, 0.0, 1.0);
+                if ((++ctlTick_ & 31) == 0) {   // control rate: every 32 samples
+                    const double frac = pHi_ / (pAll_ + 1e-20);
+                    eqC_ = std::clamp((10.0 * std::log10(frac + 1e-12) + 35.0) / 20.0, 0.0, 1.0);
+                }
             }
             const double u = taps_.eq ? ud[i] : 0.0;
             const double tBell = cfg_.eqBellMaxDb * u;
             const double tShelf = cfg_.eqShelfMaxDb * u * (0.5 + 0.5 * eqC_);
             gBell_ += ctlA_ * (tBell - gBell_); if (std::abs(gBell_ - tBell) < 1e-7) gBell_ = tBell;   // 1e-7 dB
             gShelf_ += ctlA_ * (tShelf - gShelf_); if (std::abs(gShelf_ - tShelf) < 1e-7) gShelf_ = tShelf;
-            const double kb = gBell_ == 0.0 ? 0.0 : dbToAmp(gBell_) - 1.0;
-            const double ks = gShelf_ == 0.0 ? 0.0 : dbToAmp(gShelf_) - 1.0;
+            if (gBell_ != kbDb_) { kbDb_ = gBell_; kb_ = gBell_ == 0.0 ? 0.0 : dbToAmp(gBell_) - 1.0; }
+            if (gShelf_ != ksDb_) { ksDb_ = gShelf_; ks_ = gShelf_ == 0.0 ? 0.0 : dbToAmp(gShelf_) - 1.0; }
+            const double kb = kb_, ks = ks_;
             for (int c = 0; c < nch; ++c) {
                 const double x = ch[c][i];
                 // band-pass (transposed direct form II), runs always so state is current
@@ -259,13 +265,15 @@ void Voicing::process(double* const* ch, int nch, int n, const double* uIn, doub
             const double mh = wHpA_ * (wMy1_[0] + m - wMx1_[0]); wMx1_[0] = m; wMy1_[0] = mh;
             pS_ += detA_ * (sh * sh - pS_);
             pM_ += detA_ * (mh * mh - pM_);
-            const double q = 10.0 * std::log10((pS_ + 1e-15) / (pM_ + 1e-15));
-            const double guard = (pS_ + pM_ < 1e-10) ? 0.0 : 1.0 - smoothstep(cfg_.widthGuardLoDb, cfg_.widthGuardHiDb, q);
-            const double target = taps_.width ? ud[i] * maxGain * guard : 0.0;
+            if ((wTick_++ & 31) == 0) {   // control rate: every 32 samples
+                const double q = 10.0 * std::log10((pS_ + 1e-15) / (pM_ + 1e-15));
+                wGuard_ = (pS_ + pM_ < 1e-10) ? 0.0 : 1.0 - smoothstep(cfg_.widthGuardLoDb, cfg_.widthGuardHiDb, q);
+                probe_.widthQdb = q;
+            }
+            const double target = taps_.width ? ud[i] * maxGain * wGuard_ : 0.0;
             delta_ += deltaA_ * (target - delta_);
             if (std::abs(delta_ - target) < 1e-8) delta_ = target;   // < -160 dB of side gain
             if (delta_ != 0.0) { const double a = delta_ * sh; L[i] += a; R[i] -= a; }
-            probe_.widthQdb = q;
         }
         probe_.widthDelta = delta_;
     }
