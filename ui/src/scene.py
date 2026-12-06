@@ -37,7 +37,7 @@ def args():
     a = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     o = {"out": os.path.join(OUTDIR, "mockup.png"), "scale": 2.0, "samples": 128, "pitch": 0.0,
          "formant": "follow", "inout": "in", "palette": L["palette"], "border": "", "blend": "",
-         "exposure": -1.3, "assets": "", "only": ""}
+         "exposure": -1.3, "assets": "", "only": "", "mix": 1.0}
     i = 0
     while i < len(a):
         k = a[i][2:]
@@ -388,6 +388,27 @@ def mat_metal(pal):
     return nt.m
 
 
+def mat_trim_head(pal):
+    """Dark gunmetal trim head (after the reference: dark head, light slot), same wear layer as the hardware."""
+    nt = NT("trim_head")
+    col = (0.11, 0.115, 0.13, 1.0)
+    w = nt.n("ShaderNodeTexWave", Scale=520.0, Distortion=0.5, Detail=2.0)
+    w.wave_type = "RINGS"
+    nt.l(nt.tc.outputs["Object"], w.inputs["Vector"])
+    r = nt.math("ADD", nt.maprange(nt.noise(120.0, 3.0), 0.3, 0.7, 0.24, 0.34), nt.maprange(w.outputs["Fac"], 0, 1, -0.03, 0.03))
+    c, r, n = weather(nt, col, r, pal, metal=True, amount=0.35)
+    n = nt.bump(w.outputs["Fac"], 0.06, 0.00002, n)
+    nt.set(**{"Base Color": c, "Metallic": 1.0, "Roughness": r, "Anisotropic": 0.25, "Normal": n})
+    return nt.m
+
+
+def mat_trim_slot(pal):
+    nt = NT("trim_slot")
+    r = nt.maprange(nt.noise(300.0, 2.0), 0.3, 0.7, 0.3, 0.42)
+    nt.set(**{"Base Color": (0.78, 0.77, 0.74, 1.0), "Metallic": 1.0, "Roughness": r})
+    return nt.m
+
+
 def mat_led(on):
     nt = NT("led_on" if on else "led_off")
     nt.set(**{"Base Color": (0.08, 0.5, 0.1, 1.0) if on else (0.015, 0.05, 0.02, 1.0), "Roughness": 0.05,
@@ -497,6 +518,8 @@ def build_panel(pal):
     for (x, y) in L["screws"]:
         c = lathe("sink", [(0, -3), (r + 0.8, -3), (r + 0.8, -1.0), (r + 2.4, 0.4), (0, 0.4)], None, 96, P(x, y))
         boolean(ob, c)
+    if "mix" in L:
+        build_trim_recess(ob)
     md = ob.modifiers.new("bevel", "BEVEL")
     md.width = 1.2 * MM
     md.segments = 4
@@ -532,6 +555,48 @@ def build_screw(x, y, rot, pal):
     bev.limit_method = "ANGLE"
     bev.angle_limit = math.radians(35)
     return ob
+
+
+def build_trim_recess(ob):
+    """Countersink and dark recess for the MIX trim in the faceplate (boolean on the panel)."""
+    t = L["mix"]
+    rr = t["recess_r"]
+    c = lathe("trim_sink", [(0, -3.0), (rr, -3.0), (rr, -0.6), (rr + 1.0, 0.4), (0, 0.4)], None, 96, P(t["cx"], t["cy"]))
+    boolean(ob, c)
+
+
+def build_trim(pal):
+    """MIX trim: slotted metal head inset in a dark annular recess. Returns the rotating head object; the
+    slot cutter is parented to it so the slot turns with the head (geometry, lighting and occlusion stay
+    physical). The recess and the engraving are fixed parts of the backplate."""
+    t = L["mix"]
+    loc = P(t["cx"], t["cy"])
+    rr, rh = t["recess_r"], t["head_r"]
+    well = mat_plastic("trim_well", tuple(v * 0.55 for v in pal["cup"][:3]) + (1.0,), pal, 0.55, 0.0, amount=0.4)
+    lathe("trim_well", [(0, -2.9), (rr + 0.05, -2.9), (rr + 0.05, -0.6)], well, 96, loc)
+    head_m = mat_trim_head(pal)
+    prof = [(0, -2.6), (rh, -2.6), (rh, -0.95)] + quarter(0.5, rh - 0.5, -0.95, 6)[1:] + [(rh * 0.6, -0.32), (0, -0.28)]
+    head = lathe("trim_head", prof, head_m, 128, loc)
+    slot = prism("trim_slot", [(-rh - 1.5, -0.75), (rh + 1.5, -0.75), (rh + 1.5, 0.75), (-rh - 1.5, 0.75)], -1.55, 5.0,
+                 mat_trim_slot(pal))
+    slot.rotation_euler.z = math.pi / 2   # slot along local Y: vertical at 50 %
+    slot.parent = head
+    boolean(head, slot)
+    head.modifiers["bool_" + slot.name].material_mode = "TRANSFER"   # slot walls/floor: bright machined steel
+    bev = head.modifiers.new("bev", "BEVEL")
+    bev.width = 0.18 * MM
+    bev.segments = 2
+    bev.limit_method = "ANGLE"
+    bev.angle_limit = math.radians(35)
+    head.rotation_euler.z = trim_angle(1.0)
+    return head
+
+
+def trim_angle(mix):
+    """Head rotation for a MIX value (0..1): -65 deg dry (turned left) .. +65 deg clockwise wet. Seen from the
+    camera (looking down -Z) clockwise is a negative rotation about +Z."""
+    t = L["mix"]
+    return -math.radians(-t["travel_deg"] + 2 * t["travel_deg"] * mix)
 
 
 def faceted_r(theta, r, n=9, soft=0.25, groove=1.1, gw=0.06):
@@ -669,8 +734,15 @@ def _lever_dir(rx, ry):
 
 
 def switch_euler(hold, pivot, length, follow_deg=24.0):
-    if not hold:
-        return (0.0, math.radians(follow_deg), 0.0)
+    """v1.5.0: HOLD is the approved v1.1.0 pose (solved below exactly as before, from the old 24 deg FOLLOW).
+    FOLLOW is reposed as the physical mirror of that HOLD throw about the panel's vertical plane through the
+    pivot: same lever, pivot, collar, camera and lights, thrown the same angle to the right. In this camera the
+    shaft then projects clearly to the right toward the FOLLOW label (tip +22.2 px vs HOLD -15.3 px, logical)."""
+    hx, hy, _ = _hold_euler(pivot, length, follow_deg)
+    return (hx, hy, 0.0) if hold else (hx, -hy, 0.0)
+
+
+def _hold_euler(pivot, length, follow_deg=24.0):
     c = _cam_proj(pivot)
 
     def offs(rx, ry):
@@ -777,8 +849,13 @@ def show(objs, on):
 
 # Sprite regions in logical px: (x0, y0, x1, y1). Each sprite is an opaque crop of the full scene with the
 # control in one state; the plug-in draws it over the background with a feathered edge.
-SPRITES = {"knob": (212, 36, 324, 146), "inout": (28, 108, 126, 168), "switch": (408, 80, 468, 136)}
-GLOW_RECT = (0, 60, 180, 200)   # LED at (56, 140); the glow is below 8-bit resolution well inside this
+SPRITES = {"knob": (212, 36, 324, 146), "inout": (28, 108, 126, 168), "switch": (408, 80, 468, 136),
+           "mix": (424, 152, 452, 180)}
+MIX_FRAMES = L["mix"]["frames"]
+GLOW_RECT = (0, 60, 180, 200)
+# v1.5.0: the backplate region that changed (MIX recess and engraving, and the FOLLOW lever's shadow). It is
+# rendered in the bg state and composited into the v1.1.0 background with a feathered edge (pack_v150.py).
+PATCH_RECT = (396, 56, 496, 196)   # LED at (56, 140); the glow is below 8-bit resolution well inside this
 KNOB_FRAMES = 97   # pitch -12 .. +12 st in 0.25 st steps
 
 
@@ -795,6 +872,7 @@ def render_assets(o):
     _, io_out = new_objects(build_inout, False, pal)
     _, sw_follow = new_objects(build_switch, False, pal)
     _, sw_hold = new_objects(build_switch, True, pal)
+    trim = build_trim(pal)
     build_lights_camera(o["scale"])
     sc = bpy.context.scene
     setup_render(o["samples"], "", o["exposure"])
@@ -814,13 +892,15 @@ def render_assets(o):
         bpy.ops.render.render(write_still=True)
         print("rendered", name, flush=True)
 
-    only = o["only"].split(",") if o["only"] else ["bg", "inout", "switch", "knob"]
+    only = o["only"].split(",") if o["only"] else ["bg", "inout", "switch", "knob", "mix"]
     # The background is rendered with the LED off: the IN sprite carries the LED glow (pack_assets.py tapers it
     # to nothing at the sprite edge). v1.0.0 rendered bg.png with the LED lit, so the glow was baked into the
     # panel around the sprite and the OUT sprite showed as a dark rectangle.
     show(io_in, False); show(sw_hold, False)
     if "bg" in only:
         border(None); shot("bg.png")
+    if "patch" in only:
+        border(PATCH_RECT); shot("bgpatch.png")
     show(io_out, False); show(io_in, True)
     if "glow" in only:   # LED glow on the bare panel around the IN/OUT sprite: ratio of these two shots
         border(GLOW_RECT); shot("glow_in.png")
@@ -837,6 +917,13 @@ def render_assets(o):
             st = -k["range_st"] + 2 * k["range_st"] * i / (KNOB_FRAMES - 1)
             knob.rotation_euler.z = -math.radians(st / k["range_st"] * k["sweep_deg"] / 2)
             shot("knob_%03d.png" % i)
+        knob.rotation_euler.z = 0.0
+    if "mix" in only:
+        border(SPRITES["mix"])
+        for i in range(MIX_FRAMES):
+            trim.rotation_euler.z = trim_angle(i / (MIX_FRAMES - 1))
+            shot("mix_%03d.png" % i)
+        trim.rotation_euler.z = trim_angle(1.0)
 
 
 def main():
@@ -852,6 +939,8 @@ def main():
     build_knob(o["pitch"], pal)
     build_inout(o["inout"] == "in", pal)
     build_switch(o["formant"] == "hold", pal)
+    trim = build_trim(pal)
+    trim.rotation_euler.z = trim_angle(o["mix"])
     build_lights_camera(o["scale"])
     setup_render(o["samples"], o["out"], o["exposure"])
     if o["border"]:

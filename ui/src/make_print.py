@@ -186,6 +186,10 @@ def make_print():
     text(d, tuple(sw["title_xy"]), sw["title"], 15)
     text(d, tuple(sw["left_xy"]), sw["left"], 12.5)
     text(d, tuple(sw["right_xy"]), sw["right"], 12.5)
+    mx = L["mix"]   # v1.5.0 trim screw: MIX above, minus left, plus right (proportions after the reference)
+    text(d, tuple(mx["label_xy"]), mx["label"], mx["label_size"])
+    text(d, tuple(mx["minus_xy"]), "\u2212", mx["mark_size"])
+    text(d, tuple(mx["plus_xy"]), "+", mx["mark_size"])
     a = np.asarray(img).astype(np.float32) / 255.0
     a = print_wear(a, seed=8, scale=PX, amount=0.18)
     lg = L["logo"]

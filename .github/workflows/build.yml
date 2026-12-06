@@ -31,11 +31,13 @@ jobs:
         run: cmake -S . -B build -A x64 -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
 
       - name: Build (the SDK validator runs as a post-build step of Cry)
-        run: cmake --build build --config Release --target glide_tests glide_render cry_bench validator Cry glide_hosttest --parallel
+        run: cmake --build build --config Release --target glide_tests cry_tests_v150 glide_render cry_bench validator Cry glide_hosttest cry_exposure --parallel
 
       - name: Engine tests
         shell: bash
-        run: ./build/Release/glide_tests.exe | tee engine_tests.log
+        run: |
+          ./build/Release/glide_tests.exe | tee engine_tests.log
+          ./build/Release/cry_tests_v150.exe | tee -a engine_tests.log
 
       - name: SDK validator (explicit run, full log)
         shell: bash
@@ -43,7 +45,9 @@ jobs:
 
       - name: Host harness on the built bundle (in-process, not a DAW)
         shell: bash
-        run: ./build/bin/Release/glide_hosttest.exe build/VST3/Release/Cry.vst3 | tee hosttest.log
+        run: |
+          ./build/bin/Release/glide_hosttest.exe build/VST3/Release/Cry.vst3 | tee hosttest.log
+          ./build/bin/Release/cry_exposure.exe build/VST3/Release/Cry.vst3 | tee -a hosttest.log
 
       - name: Callback-deadline harness (48 kHz / 512, this runner's CPU; not a DAW measurement)
         shell: bash
@@ -105,7 +109,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ninja-build xvfb libgtkmm-3.0-dev libsqlite3-dev libxcb-util-dev \
             libxcb-cursor-dev libxcb-keysyms1-dev libxcb-xkb-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libfontconfig1-dev libcairo2-dev libx11-xcb-dev libpango1.0-dev libxcb1-dev libx11-dev
+            libfontconfig1-dev libcairo2-dev libx11-xcb-dev libpango1.0-dev libxcb1-dev libx11-dev libxtst-dev
 
       - name: Fetch VST3 SDK (MIT)
         run: git clone --recursive --shallow-submodules --depth 1 --branch "$VST3_SDK_TAG" https://github.com/steinbergmedia/vst3sdk.git "$RUNNER_TEMP/vst3sdk"
@@ -113,16 +117,22 @@ jobs:
       - name: Configure and build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGLIDE_BUILD_PLUGIN=ON -DGLIDE_WITH_EDITOR=ON -DGLIDE_VST3_SDK="$RUNNER_TEMP/vst3sdk"
-          cmake --build build --target glide_tests glide_render cry_bench Cry glide_hosttest glide_uishot
+          cmake --build build --target glide_tests cry_tests_v150 glide_render cry_bench Cry glide_hosttest glide_uishot cry_exposure cry_uitest
 
       - name: Engine tests
-        run: ./build/glide_tests
+        run: |
+          ./build/glide_tests
+          ./build/cry_tests_v150
 
       - name: Host harness on the built bundle (in-process, not a DAW)
-        run: ./build/bin/Release/glide_hosttest build/VST3/Release/Cry.vst3
+        run: |
+          ./build/bin/Release/glide_hosttest build/VST3/Release/Cry.vst3
+          ./build/bin/Release/cry_exposure build/VST3/Release/Cry.vst3
 
       - name: Editor smoke test (opens/closes the editor twice under Xvfb)
-        run: xvfb-run -a ./build/bin/Release/glide_uishot build/VST3/Release/Cry.vst3 1 out
+        run: |
+          xvfb-run -a ./build/bin/Release/glide_uishot build/VST3/Release/Cry.vst3 1 out
+          xvfb-run -a -s "-screen 0 900x900x24" ./build/bin/Release/cry_uitest build/VST3/Release/Cry.vst3
 
       - name: Callback-deadline harness (48 kHz / 512, this runner's CPU; not a DAW measurement)
         run: |

@@ -110,5 +110,30 @@
    495,
    108
   ]
+ },
+ "mix": {
+  "_doc": "MIX trim screw (v1.5.0): slotted metal head in a dark countersunk recess below the FORMANT switch. 0 % = -65 deg (dry, turned left) .. 100 % = +65 deg clockwise (wet, default).",
+  "cx": 438,
+  "cy": 166,
+  "head_r": 6.5,
+  "recess_r": 8.3,
+  "label": "MIX",
+  "label_xy": [
+   438,
+   153.5
+  ],
+  "label_size": 7.5,
+  "minus_xy": [
+   423.5,
+   166
+  ],
+  "plus_xy": [
+   452.5,
+   166
+  ],
+  "mark_size": 9.5,
+  "travel_deg": 65,
+  "frames": 53,
+  "hit_r": 14
  }
 }
