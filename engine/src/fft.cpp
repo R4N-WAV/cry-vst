@@ -1,4 +1,8 @@
 #include "glide/fft.h"
+#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+#include <emmintrin.h>
+#endif
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <stdexcept>
@@ -120,11 +124,14 @@ void FFTf::prepare(int n) {
     int bits = 0;
     while ((1 << bits) < n) ++bits;
     swaps_.clear();
+    rev_.assign(n, 0);
     for (int i = 0; i < n; ++i) {
         int r = 0;
         for (int b = 0; b < bits; ++b) r |= ((i >> b) & 1) << (bits - 1 - b);
+        rev_[i] = r;
         if (i < r) swaps_.emplace_back(i, r);
     }
+    sr_.assign(n, 0.f); si_.assign(n, 0.f);
     // stage with half-length h (h = 1, 2, 4, ..., n/2) occupies entries [h - 1, 2h - 1)
     wr_.assign(n, 0.f); wi_.assign(n, 0.f);
     for (int h = 1; h <= n / 2; h <<= 1)
@@ -135,23 +142,60 @@ void FFTf::prepare(int n) {
         }
 }
 
-void FFTf::inverse(float* __restrict re, float* __restrict im) const noexcept {
+void FFTf::inverse(float* re, float* im) const noexcept {
+    std::copy(re, re + n_, sr_.data()); std::copy(im, im + n_, si_.data());
+    inverse(sr_.data(), si_.data(), re, im);
+}
+
+void FFTf::inverse(const float* __restrict xr, const float* __restrict xi, float* __restrict re, float* __restrict im) const noexcept {
     const int n = n_;
-    for (const auto& [i, j] : swaps_) { std::swap(re[i], re[j]); std::swap(im[i], im[j]); }
-    // h = 1: twiddle 1
-    for (int i = 0; i < n; i += 2) {
-        const float ar = re[i], ai = im[i], br = re[i + 1], bi = im[i + 1];
-        re[i] = ar + br; im[i] = ai + bi; re[i + 1] = ar - br; im[i + 1] = ai - bi;
-    }
-    // h = 2: twiddles 1, +i
+    // v1.6.0: bit-reversal permutation fused with the first two stages (h = 1: twiddle 1; h = 2:
+    // twiddles 1, +i): gather four permuted inputs, same expressions as the separate passes.
+    const int* __restrict rv = rev_.data();
     for (int i = 0; i < n; i += 4) {
-        float ar = re[i], ai = im[i], br = re[i + 2], bi = im[i + 2];
-        re[i] = ar + br; im[i] = ai + bi; re[i + 2] = ar - br; im[i + 2] = ai - bi;
-        ar = re[i + 1]; ai = im[i + 1];
-        const float tr = -im[i + 3], ti = re[i + 3];   // +i * b
-        re[i + 1] = ar + tr; im[i + 1] = ai + ti; re[i + 3] = ar - tr; im[i + 3] = ai - ti;
+        const int k0 = rv[i], k1 = rv[i + 1], k2 = rv[i + 2], k3 = rv[i + 3];
+        // h = 1
+        const float p0r = xr[k0] + xr[k1], p0i = xi[k0] + xi[k1], p1r = xr[k0] - xr[k1], p1i = xi[k0] - xi[k1];
+        const float p2r = xr[k2] + xr[k3], p2i = xi[k2] + xi[k3], p3r = xr[k2] - xr[k3], p3i = xi[k2] - xi[k3];
+        // h = 2
+        re[i] = p0r + p2r; im[i] = p0i + p2i; re[i + 2] = p0r - p2r; im[i + 2] = p0i - p2i;
+        const float tr = -p3i, ti = p3r;   // +i * b
+        re[i + 1] = p1r + tr; im[i + 1] = p1i + ti; re[i + 3] = p1r - tr; im[i + 3] = p1i - ti;
     }
-    for (int h = 4; h < n; h <<= 1) {
+    int h = 4;
+#if defined(__SSE2__) || defined(_M_X64) || defined(_M_AMD64)
+    // v1.6.0: stages h and 2h fused into one pass over each 4h block with SSE2 (4 lanes).  Each lane
+    // evaluates the same expressions in the same order as two separate radix-2 passes (no fused
+    // multiply-add), so the result is bit-identical; the data is loaded and stored once per two stages.
+    for (; 2 * h < n; h <<= 2) {
+        const float* w1r = wr_.data() + (h - 1); const float* w1i = wi_.data() + (h - 1);
+        const float* w2r = wr_.data() + (2 * h - 1); const float* w2i = wi_.data() + (2 * h - 1);
+        for (int i = 0; i < n; i += 4 * h) {
+            float* ar = re + i; float* ai = im + i;
+            float* br = ar + h; float* bi = ai + h;
+            float* cr = ar + 2 * h; float* ci = ai + 2 * h;
+            float* dr = ar + 3 * h; float* di = ai + 3 * h;
+            for (int j = 0; j < h; j += 4) {
+                const __m128 W1r = _mm_loadu_ps(w1r + j), W1i = _mm_loadu_ps(w1i + j);
+                const __m128 W2r = _mm_loadu_ps(w2r + j), W2i = _mm_loadu_ps(w2i + j);
+                const __m128 W3r = _mm_loadu_ps(w2r + j + h), W3i = _mm_loadu_ps(w2i + j + h);
+                const __m128 Ar = _mm_loadu_ps(ar + j), Ai = _mm_loadu_ps(ai + j), Br = _mm_loadu_ps(br + j), Bi = _mm_loadu_ps(bi + j);
+                const __m128 Cr = _mm_loadu_ps(cr + j), Ci = _mm_loadu_ps(ci + j), Dr = _mm_loadu_ps(dr + j), Di = _mm_loadu_ps(di + j);
+                const __m128 t1r = _mm_sub_ps(_mm_mul_ps(Br, W1r), _mm_mul_ps(Bi, W1i)), t1i = _mm_add_ps(_mm_mul_ps(Br, W1i), _mm_mul_ps(Bi, W1r));
+                const __m128 a1r = _mm_add_ps(Ar, t1r), a1i = _mm_add_ps(Ai, t1i), b1r = _mm_sub_ps(Ar, t1r), b1i = _mm_sub_ps(Ai, t1i);
+                const __m128 t2r = _mm_sub_ps(_mm_mul_ps(Dr, W1r), _mm_mul_ps(Di, W1i)), t2i = _mm_add_ps(_mm_mul_ps(Dr, W1i), _mm_mul_ps(Di, W1r));
+                const __m128 c1r = _mm_add_ps(Cr, t2r), c1i = _mm_add_ps(Ci, t2i), d1r = _mm_sub_ps(Cr, t2r), d1i = _mm_sub_ps(Ci, t2i);
+                const __m128 u1r = _mm_sub_ps(_mm_mul_ps(c1r, W2r), _mm_mul_ps(c1i, W2i)), u1i = _mm_add_ps(_mm_mul_ps(c1r, W2i), _mm_mul_ps(c1i, W2r));
+                const __m128 u2r = _mm_sub_ps(_mm_mul_ps(d1r, W3r), _mm_mul_ps(d1i, W3i)), u2i = _mm_add_ps(_mm_mul_ps(d1r, W3i), _mm_mul_ps(d1i, W3r));
+                _mm_storeu_ps(ar + j, _mm_add_ps(a1r, u1r)); _mm_storeu_ps(ai + j, _mm_add_ps(a1i, u1i));
+                _mm_storeu_ps(cr + j, _mm_sub_ps(a1r, u1r)); _mm_storeu_ps(ci + j, _mm_sub_ps(a1i, u1i));
+                _mm_storeu_ps(br + j, _mm_add_ps(b1r, u2r)); _mm_storeu_ps(bi + j, _mm_add_ps(b1i, u2i));
+                _mm_storeu_ps(dr + j, _mm_sub_ps(b1r, u2r)); _mm_storeu_ps(di + j, _mm_sub_ps(b1i, u2i));
+            }
+        }
+    }
+#endif
+    for (; h < n; h <<= 1) {
         const float* __restrict wr = wr_.data() + (h - 1);
         const float* __restrict wi = wi_.data() + (h - 1);
         for (int i = 0; i < n; i += 2 * h) {

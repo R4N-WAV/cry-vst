@@ -96,6 +96,7 @@ void SpectralEngine::prepare(double sampleRate, int maxChannels, const EngineCon
     peaks_.reserve(half_); envPeaks_.reserve(half_);
     owner_.assign(half_ + 1, -1);
     pairs_.reserve(size_t(cfg_.maxPeaks) * maxTracks);
+    cand_.reserve(size_t(maxTracks));
 
     // envelope grid
     envGridX_.clear();
@@ -132,8 +133,10 @@ void SpectralEngine::prepare(double sampleRate, int maxChannels, const EngineCon
         gBasis_.checkT.reserve(size_t(Mmax_ + Qmax + 1) * size_t(MqMax_)); gBasis_.nodeInv.reserve(size_t(Mmax_) * size_t(MqMax_));
         gjV_.reserve(size_t(MqMax_) * size_t(MqMax_));
         Z_.assign(channels_, std::vector<std::vector<cd>>(Mmax_, std::vector<cd>(N_)));
+        gK_.assign(size_t(N_), 0); gRe_.assign(size_t(N_), 0.0); gIm_.assign(size_t(N_), 0.0);
+        zLo_.assign(channels_, std::vector<int>(Mmax_, N_)); zHi_.assign(channels_, std::vector<int>(Mmax_, -1));
         fftf_.prepare(N_);
-        fRe_.assign(N_, 0.f); fIm_.assign(N_, 0.f);
+        fRe_.assign(N_, 0.f); fIm_.assign(N_, 0.f); oRe_.assign(N_, 0.f); oIm_.assign(N_, 0.f);
         outAcc_.assign(channels_, std::vector<double>(N_, 0.0));
         rhoN_.assign(MqMax_, cd());
         const size_t maxRegions = size_t(cfg_.maxPeaks + numBands + 4);
@@ -485,17 +488,30 @@ void SpectralEngine::analyze(int64_t m) {
 
     // ---- tracking: gated nearest neighbour, globally sorted costs ---------
     pairs_.clear();
+    // v1.6.0: the per-track prediction, gate and its frequency window are computed once per frame
+    // (not once per peak x track pair); log2 is evaluated only for peaks inside the window.  The
+    // window is widened by a relative 1e-9, so every pair the cent test accepts is still tested.
+    cand_.clear();
+    for (size_t ti = 0; ti < tracks_.size(); ++ti) {
+        const Track& t = tracks_[ti];
+        if (!t.inUse || !t.alive || t.isBand) continue;
+        double fpred = t.fLast;
+        if (cfg_.slopePrediction && t.prevMatchFrame != INT64_MIN && t.lastMatchFrame == m - 1 && t.prevMatchFrame == m - 2 && t.fPrev > 0.0)
+            fpred = t.fLast * std::clamp(t.fLast / t.fPrev, 0.8, 1.25);
+        const double gate = std::max(cfg_.trackGateCents, 1200.0 * std::log2(1.0 + 1.5 * binHz / t.fLast));
+        const double w = std::exp2(gate / 1200.0) * (1.0 + 1e-9);
+        cand_.push_back({int(ti), fpred, gate, std::min(t.fLast, fpred) / w, std::max(t.fLast, fpred) * w});
+    }
     for (size_t pi = 0; pi < peaks_.size(); ++pi) {
         const Peak& pk = peaks_[pi];
-        for (size_t ti = 0; ti < tracks_.size(); ++ti) {
+        for (const auto& cd2 : cand_) {
+            if (pk.hz < cd2.lo || pk.hz > cd2.hi) continue;
+            const size_t ti = size_t(cd2.ti);
             const Track& t = tracks_[ti];
-            if (!t.inUse || !t.alive || t.isBand) continue;
-            double fpred = t.fLast;
-            if (cfg_.slopePrediction && t.prevMatchFrame != INT64_MIN && t.lastMatchFrame == m - 1 && t.prevMatchFrame == m - 2 && t.fPrev > 0.0)
-                fpred = t.fLast * std::clamp(t.fLast / t.fPrev, 0.8, 1.25);
+            const double fpred = cd2.fpred;
             const double c1 = 1200.0 * std::log2(pk.hz / t.fLast), c2 = 1200.0 * std::log2(pk.hz / fpred);
             const double cents = std::abs(c2) < std::abs(c1) ? c2 : c1;
-            const double gate = std::max(cfg_.trackGateCents, 1200.0 * std::log2(1.0 + 1.5 * binHz / t.fLast));
+            const double gate = cd2.gate;
             if (std::abs(cents) > gate) continue;
             const double cost = std::abs(cents) / cfg_.trackSfCents + std::abs(pk.db - t.dbLast) / cfg_.trackSaDb;
             pairs_.emplace_back(cost, int(pi), int(ti));
@@ -1365,31 +1381,55 @@ void SpectralEngine::synthesizeShared(int64_t m, Frame& fr, const std::vector<in
     for (int ch = 0; ch < nch; ++ch) {
         const auto& X = fr.spec[ch];
         auto& Zc = Z_[ch];
-        for (int mi : itemM_) std::fill(Zc[mi].begin(), Zc[mi].end(), cd());
+        // v1.6.0: Z is kept all-zero between grains (each consumed range is cleared after its transform);
+        // the written bin range of every item is tracked so packing and clearing touch only those bins.
+        int* zl = zLo_[ch].data(); int* zh = zHi_[ch].data();
+        auto mark = [&](int mi, int a, int b) { zl[mi] = std::min(zl[mi], a); zh[mi] = std::max(zh[mi], b); };
         for (int q = 0; q < Q; ++q) {
-            auto& Z0 = Zc[size_t(Bs.pOff[q])];
+            const int m0 = Bs.pOff[q];
+            auto& Z0 = Zc[size_t(m0)];
             // identity group (unshifted, coefficient 1 on T_0 of every piece)
-            if (own[0] < 0) Z0[0] += X[0];
-            if (own[half_] < 0) Z0[half_] += X[half_];
+            if (own[0] < 0) { Z0[0] += X[0]; mark(m0, 0, 0); }
+            if (own[half_] < 0) { Z0[half_] += X[half_]; mark(m0, half_, half_); }
             for (size_t r = 0; r < nReg; ++r) {
                 if (regMode_[r] != 0) continue;
                 const Region& rg = fr.regions[r];
                 for (int k = rg.k0; k <= rg.k1; ++k) if (own[k] == rg.track) Z0[k] += (k == 0 || k == half_ ? 1.0 : 2.0) * X[k];
+                mark(m0, rg.k0, rg.k1);
             }
         }
         for (size_t r = 0; r < nReg; ++r) {
             if (regMode_[r] != 1) continue;
             const Region& rg = fr.regions[r];
+            // owned, weighted bins of this region (the same G = wgt * X for every piece and term)
+            int nb = 0;
+            for (int k = rg.k0; k <= rg.k1; ++k) {
+                if (own[k] != rg.track) continue;
+                const double wgt = wgt_[k];
+                if (wgt == 0.0) continue;
+                const cd G = wgt * X[k];
+                gK_[size_t(nb)] = k; gRe_[size_t(nb)] = G.real(); gIm_[size_t(nb)] = G.imag(); ++nb;
+            }
             for (int q = 0; q < Q; ++q) {
                 const int s = regS_[r * kMaxPieces + q], mj = Ps.m[r * kMaxPieces + q];
                 const cd* cf = &Ps.coef[r * size_t(Mmax_) + size_t(Bs.pOff[q])];
-                for (int k = rg.k0; k <= rg.k1; ++k) {
-                    if (own[k] != rg.track) continue;
-                    const double wgt = wgt_[k];
-                    if (wgt == 0.0) continue;
-                    const cd G = wgt * X[k];
-                    const int64_t dst = (int64_t(k) + s) & mask;
-                    for (int a2 = 0; a2 < mj; ++a2) Zc[size_t(Bs.pOff[q] + a2)][dst] += cf[a2] * G;
+                {   // destination bins k + s (mod N): a wrapped range marks the whole item
+                    const int a = rg.k0 + s, b = rg.k1 + s;
+                    for (int a2 = 0; a2 < mj; ++a2) {
+                        if (a >= 0 && b < N_) mark(Bs.pOff[q] + a2, a, b);
+                        else mark(Bs.pOff[q] + a2, 0, N_ - 1);
+                    }
+                }
+                // v1.6.0: term-major order (each Z cell still receives its contributions in the same
+                // order), plain complex arithmetic (identical to std::complex for finite values)
+                for (int a2 = 0; a2 < mj; ++a2) {
+                    cd* z = Zc[size_t(Bs.pOff[q] + a2)].data();
+                    const double cr = cf[a2].real(), ci = cf[a2].imag();
+                    for (int b = 0; b < nb; ++b) {
+                        const int64_t dst = (int64_t(gK_[size_t(b)]) + s) & mask;
+                        const double gr = gRe_[size_t(b)], gi = gIm_[size_t(b)];
+                        z[dst] += cd(cr * gr - ci * gi, cr * gi + ci * gr);
+                    }
                 }
             }
         }
@@ -1403,34 +1443,60 @@ void SpectralEngine::synthesizeShared(int64_t m, Frame& fr, const std::vector<in
         const int chA = it / cnt, mA = itemM_[it % cnt];
         const bool pair = it + 1 < items;
         const int chB = pair ? (it + 1) / cnt : 0, mB = pair ? itemM_[(it + 1) % cnt] : 0;
-        const auto& ZA = Z_[chA][mA];
-        if (pair) {
-            const auto& ZB = Z_[chB][mB];
-            for (int k = 0; k < N_; ++k) {
-                const int nk = int((N_ - k) & mask);
-                const cd hA = 0.5 * (ZA[k] + std::conj(ZA[nk]));
-                const cd hB = 0.5 * (ZB[k] + std::conj(ZB[nk]));
-                fRe_[k] = float(hA.real() - hB.imag());
-                fIm_[k] = float(hA.imag() + hB.real());
-            }
-        } else {
-            for (int k = 0; k < N_; ++k) {
-                const int nk = int((N_ - k) & mask);
-                const cd hA = 0.5 * (ZA[k] + std::conj(ZA[nk]));
-                fRe_[k] = float(hA.real()); fIm_[k] = float(hA.imag());
-            }
+        auto& ZA = Z_[chA][mA];
+        // bins where the Hermitian parts can be non-zero: the union U of the written ranges and its
+        // mirror N - U; everything else is exactly zero.  At most two disjoint intervals.
+        int& loA = zLo_[chA][mA]; int& hiA = zHi_[chA][mA];
+        int lo = loA, hi = hiA;
+        if (pair) { lo = std::min(lo, zLo_[chB][mB]); hi = std::max(hi, zHi_[chB][mB]); }
+        int iv[2][2], nIv = 0;
+        if (lo <= hi) {
+            const int mlo = hi == 0 ? N_ : N_ - hi, mhi = lo == 0 ? N_ - 1 : N_ - lo;   // mirror of [max(lo,1), hi]
+            if (mlo > hi + 1) { iv[0][0] = lo; iv[0][1] = hi; iv[1][0] = mlo; iv[1][1] = mhi; nIv = mlo <= mhi ? 2 : 1; }
+            else { iv[0][0] = std::min(lo, mlo); iv[0][1] = std::max(hi, mhi); nIv = 1; }
         }
-        fftf_.inverse(fRe_.data(), fIm_.data());
+        {   // zero the gaps only
+            int k = 0;
+            for (int v = 0; v < nIv; ++v) {
+                std::fill(fRe_.begin() + k, fRe_.begin() + iv[v][0], 0.f); std::fill(fIm_.begin() + k, fIm_.begin() + iv[v][0], 0.f);
+                k = iv[v][1] + 1;
+            }
+            std::fill(fRe_.begin() + k, fRe_.end(), 0.f); std::fill(fIm_.begin() + k, fIm_.end(), 0.f);
+        }
+        if (pair) {
+            auto& ZB = Z_[chB][mB];
+            int& loB = zLo_[chB][mB]; int& hiB = zHi_[chB][mB];
+            for (int v = 0; v < nIv; ++v)
+                for (int k = iv[v][0]; k <= iv[v][1]; ++k) {
+                    const int nk = int((N_ - k) & mask);
+                    const cd hA = 0.5 * (ZA[k] + std::conj(ZA[nk]));
+                    const cd hB = 0.5 * (ZB[k] + std::conj(ZB[nk]));
+                    fRe_[k] = float(hA.real() - hB.imag());
+                    fIm_[k] = float(hA.imag() + hB.real());
+                }
+            if (loB <= hiB) std::fill(ZB.begin() + loB, ZB.begin() + hiB + 1, cd());
+            loB = N_; hiB = -1;
+        } else {
+            for (int v = 0; v < nIv; ++v)
+                for (int k = iv[v][0]; k <= iv[v][1]; ++k) {
+                    const int nk = int((N_ - k) & mask);
+                    const cd hA = 0.5 * (ZA[k] + std::conj(ZA[nk]));
+                    fRe_[k] = float(hA.real()); fIm_[k] = float(hA.imag());
+                }
+        }
+        if (loA <= hiA) std::fill(ZA.begin() + loA, ZA.begin() + hiA + 1, cd());
+        loA = N_; hiA = -1;
+        fftf_.inverse(fRe_.data(), fIm_.data(), oRe_.data(), oIm_.data());
         ++stats_.inverseFFTs;
         {
             const double* TA = Bs.Tw[mA].data();
             double* o = outAcc_[chA].data();
-            for (int i = Bs.supLo[mA], hi = Bs.supHi[mA]; i < hi; ++i) o[i] += TA[i] * double(fRe_[i]);
+            for (int i = Bs.supLo[mA], hi = Bs.supHi[mA]; i < hi; ++i) o[i] += TA[i] * double(oRe_[i]);
         }
         if (pair) {
             const double* TB = Bs.Tw[mB].data();
             double* o = outAcc_[chB].data();
-            for (int i = Bs.supLo[mB], hi = Bs.supHi[mB]; i < hi; ++i) o[i] += TB[i] * double(fIm_[i]);
+            for (int i = Bs.supLo[mB], hi = Bs.supHi[mB]; i < hi; ++i) o[i] += TB[i] * double(oIm_[i]);
         }
     }
     if (onset) {
@@ -1503,12 +1569,12 @@ void SpectralEngine::synthesizeShared(int64_t m, Frame& fr, const std::vector<in
             }
             if (!any) break;
             for (int k = 0; k < N_; ++k) { fRe_[k] = float(grain_[k].real()); fIm_[k] = float(grain_[k].imag()); }
-            fftf_.inverse(fRe_.data(), fIm_.data());
+            fftf_.inverse(fRe_.data(), fIm_.data(), oRe_.data(), oIm_.data());
             ++stats_.inverseFFTs;
             for (int i = 0; i < N_; ++i) {
                 const int64_t n = start + i;
                 if (n < 0) continue;
-                const double re = double(fRe_[i]) * phas_[i].real() - double(fIm_[i]) * phas_[i].imag();
+                const double re = double(oRe_[i]) * phas_[i].real() - double(oIm_[i]) * phas_[i].imag();
                 addTo(ch, n & Rmask_, re * invN * win_[i]);
             }
         }

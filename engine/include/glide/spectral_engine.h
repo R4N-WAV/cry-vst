@@ -259,6 +259,8 @@ private:
     std::vector<Peak> peaks_, envPeaks_;
     std::vector<int> owner_;
     std::vector<std::tuple<double, int, int>> pairs_;
+    struct TrackCand { int ti; double fpred, gate, lo, hi; };
+    std::vector<TrackCand> cand_;
     std::vector<double> envGridX_;
     std::vector<double> mat_, rhs_;
     std::vector<std::vector<int>> frameOwners_;
@@ -293,9 +295,11 @@ private:
     int nLevels_ = 0, Mmax_ = 0, MqMax_ = 0;
     std::vector<double> gjV_;                // Gauss-Jordan scratch
     std::vector<int> itemM_, musedQ_;
-    std::vector<std::vector<std::vector<cd>>> Z_;  // [channel][m][N]
+    std::vector<std::vector<std::vector<cd>>> Z_;  // [channel][m][N]; all zero between grains
+    std::vector<std::vector<int>> zLo_, zHi_;
+    std::vector<int> gK_; std::vector<double> gRe_, gIm_;   // owned weighted bins of one region      // [channel][m]: bins written this grain (lo > hi: none)
     FFTf fftf_;
-    std::vector<float> fRe_, fIm_;
+    std::vector<float> fRe_, fIm_, oRe_, oIm_;   // synthesis transform input (packed) and output
     std::vector<std::vector<double>> outAcc_;   // per channel, one grain
     std::vector<cd> rhoN_, phas_;
     std::vector<double> wgt_, regAmp_, regDc0_;
