@@ -92,7 +92,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$CRY_VERSION"
-          gh release delete "$TAG" --cleanup-tag -y 2>/dev/null || true
+          # a published version is never replaced: bump VERSION to publish a new build
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG is already published; not replacing it"; exit 0; fi
           SUM=$(sha256sum "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe" | cut -d' ' -f1)
           gh release create "$TAG" "installer/Cry-v$CRY_VERSION-Windows-x64-Setup.exe" --target "$GITHUB_SHA" --prerelease \
             --title "Cry v$CRY_VERSION" \
