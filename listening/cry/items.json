@@ -1,0 +1,44 @@
+[
+  {
+    "item": "01_violin_slide_up_whole_step",
+    "instrument": "violin",
+    "seconds": 5.5,
+    "listen_for": "A4 held. At 1.6 s the finger slides up a whole step to B4 (180 ms), holds, and slides back at 3.8 s."
+  },
+  {
+    "item": "02_violin_shift_up_a_fourth",
+    "instrument": "violin",
+    "seconds": 5.5,
+    "listen_for": "A4 held. At 1.5 s a slow, expressive shift up a fourth to D5 (320 ms), the kind a player audibly glides through; back at 4.0 s."
+  },
+  {
+    "item": "03_violin_slide_down_minor_third",
+    "instrument": "violin",
+    "seconds": 5.0,
+    "listen_for": "A4 held. At 1.5 s a slide down a minor third to F#4 (220 ms); back up at 3.6 s."
+  },
+  {
+    "item": "04_violin_melody_with_slides",
+    "instrument": "violin",
+    "seconds": 7.5,
+    "listen_for": "One bowed A4 turned into a little melody: A, B, C, E, D, C, A, connected by finger slides of 120 to 300 ms."
+  },
+  {
+    "item": "05_sine_slow_octave_glide",
+    "instrument": "sine",
+    "seconds": 6.0,
+    "listen_for": "440 Hz sine. A slow two-second glide up an octave, hold, then 1.5 s back down."
+  },
+  {
+    "item": "06_sine_fast_slides",
+    "instrument": "sine",
+    "seconds": 5.0,
+    "listen_for": "440 Hz sine. Quick slides: +7 in 80 ms, down to -5 in 120 ms, back to 0 in 60 ms, then +12 in 200 ms."
+  },
+  {
+    "item": "07_sine_automated_vibrato",
+    "instrument": "sine",
+    "seconds": 5.0,
+    "listen_for": "440 Hz sine. Vibrato drawn on the PITCH lane (+-0.5 st at 5.5 Hz), then a slide up a major third."
+  }
+]

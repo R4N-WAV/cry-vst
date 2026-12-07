@@ -1,0 +1,93 @@
+[
+  {
+    "item": "01_violin_slide_up_whole_step",
+    "01_cry_formant_follow": {
+      "held_median_cents": 0.16,
+      "held_p95_cents": 0.76,
+      "sliding_median_cents": 0.52
+    },
+    "02_cry_formant_hold": {
+      "held_median_cents": 0.15,
+      "held_p95_cents": 0.75,
+      "sliding_median_cents": 0.52
+    }
+  },
+  {
+    "item": "02_violin_shift_up_a_fourth",
+    "01_cry_formant_follow": {
+      "held_median_cents": 0.13,
+      "held_p95_cents": 0.84,
+      "sliding_median_cents": 1.0
+    },
+    "02_cry_formant_hold": {
+      "held_median_cents": 0.14,
+      "held_p95_cents": 0.84,
+      "sliding_median_cents": 1.06
+    }
+  },
+  {
+    "item": "03_violin_slide_down_minor_third",
+    "01_cry_formant_follow": {
+      "held_median_cents": 0.16,
+      "held_p95_cents": 0.86,
+      "sliding_median_cents": 0.62
+    },
+    "02_cry_formant_hold": {
+      "held_median_cents": 0.16,
+      "held_p95_cents": 0.86,
+      "sliding_median_cents": 0.65
+    }
+  },
+  {
+    "item": "04_violin_melody_with_slides",
+    "01_cry_formant_follow": {
+      "held_median_cents": 0.28,
+      "held_p95_cents": 1.05,
+      "sliding_median_cents": 0.74
+    },
+    "02_cry_formant_hold": {
+      "held_median_cents": 0.28,
+      "held_p95_cents": 1.06,
+      "sliding_median_cents": 0.73
+    }
+  },
+  {
+    "item": "05_sine_slow_octave_glide",
+    "01_cry_formant_follow": {
+      "held_median_cents": 0.02,
+      "held_p95_cents": 4.97,
+      "sliding_median_cents": 0.02
+    },
+    "02_cry_formant_hold": {
+      "held_median_cents": 0.02,
+      "held_p95_cents": 4.97,
+      "sliding_median_cents": 0.02
+    }
+  },
+  {
+    "item": "06_sine_fast_slides",
+    "01_cry_formant_follow": {
+      "held_median_cents": 0.03,
+      "held_p95_cents": 4.94,
+      "sliding_median_cents": 0.02
+    },
+    "02_cry_formant_hold": {
+      "held_median_cents": 0.03,
+      "held_p95_cents": 4.94,
+      "sliding_median_cents": 0.02
+    }
+  },
+  {
+    "item": "07_sine_automated_vibrato",
+    "01_cry_formant_follow": {
+      "held_median_cents": 0.01,
+      "held_p95_cents": 0.52,
+      "sliding_median_cents": 0.01
+    },
+    "02_cry_formant_hold": {
+      "held_median_cents": 0.02,
+      "held_p95_cents": 0.68,
+      "sliding_median_cents": 0.01
+    }
+  }
+]
