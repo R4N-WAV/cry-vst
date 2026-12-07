@@ -3,7 +3,9 @@
 None of these were possible in the Linux build container. Record results in this file.
 
 ## §0 Install identity
-- [ ] CI artefact `Cry-v1.6.0-Windows-x64-Setup.exe` installed; record sha256 of
+- Published: https://github.com/R4N-WAV/cry-vst/releases/tag/v1.6.0 (pre-release, built by CI from e277d1f);
+  installer `Cry-v1.6.0-Windows-x64-Setup.exe` sha256 `7aa3b29c48eb3811abb2d3ecb8c87972465ac8b3a7730859168159dc7cc61083`.
+- [ ] Downloaded installer matches that sha256 and is installed; record sha256 of
   `C:\Program Files\Common Files\VST3\Cry.vst3\Contents\x86_64-win\Cry.vst3`: ________
 - [ ] FL plugin database rescanned; the plugin info shows 1.6.0; one Cry only (no duplicate 1.5.0 entry).
 - [ ] An existing 1.5.0 project opens with the same sound, automation and Pitch values.
