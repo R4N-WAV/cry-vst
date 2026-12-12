@@ -1,0 +1,20 @@
+{
+ "online": {
+  "render_seconds": 0.14,
+  "realtime_factor": 0.029,
+  "steady0_max_err_cents": 1.6,
+  "ramp_max_err_cents": 1.5,
+  "hold_p7_max_err_cents": 0.7,
+  "after_step_m5_max_err_cents": 3.0,
+  "stderr": ""
+ },
+ "max": {
+  "render_seconds": 0.23,
+  "realtime_factor": 0.045,
+  "steady0_max_err_cents": 1.6,
+  "ramp_max_err_cents": 1.5,
+  "hold_p7_max_err_cents": 0.7,
+  "after_step_m5_max_err_cents": 3.0,
+  "stderr": ""
+ }
+}

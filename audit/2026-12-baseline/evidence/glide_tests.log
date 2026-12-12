@@ -1,0 +1,27 @@
+[pitch math (§3 table)]
+[automation queue reconstruction (§3)]
+[DRAW curve (§3)]
+[latency, unity-from-reset, block partitions]
+  N=1024 H=256 latency=1535 samples (32.0 ms), unity max err 0
+  N=2048 H=256 latency=3071 samples (64.0 ms), unity max err 0
+  N=2048 H=512 latency=3071 samples (64.0 ms), unity max err 0
+  N=4096 H=512 latency=6143 samples (128.0 ms), unity max err 0
+[§7 probe reproduction (known frequency, single region)]
+  unity  peak 0.00000000  rms -320.00 dB (brief: -300.00)
+  up     peak 0.00037360  rms -75.11 dB (brief: -75.11)
+  hold   peak 0.00036495  rms -74.90 dB (brief: -74.90)
+  down   peak 0.00037362  rms -74.98 dB (brief: -74.98)
+[held pitch accuracy with the estimator (isolated tones)]
+[stereo: dual mono, anti-phase, silence]
+[shared synthesis vs exact per-region path]
+  ch0 residual -71.6 dB rel. signal
+  ch1 residual -71.0 dB rel. signal
+  inverse FFTs per synthesized grain 31.0 (shared 66693, exact 2429, demoted 1630 regions)
+[shared synthesis: before the first pitch command it equals the exact path]
+  max |shared - exact| up to the onset sample 1.17e-15; after it: peak 0.00036, rms -72.0 dB rel. signal
+[return to zero: phase recovery reaches exact dry]
+  output equals dry exactly from t=2.096 s (zero reached at 1.40 s)
+[GlideProcessor: common latency, bypass, offline forcing, switching]
+  online L=3071, max L=6143, core L=6143, reported common L=6167 (128.5 ms)
+
+165 checks passed, 0 failed

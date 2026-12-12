@@ -1,0 +1,5 @@
+ok: cycle 1 editor attached 580x200, 3 timers, 1 fds
+ok: cycle 1 editor removed, 0 timers and 0 fds still registered
+ok: cycle 2 editor attached 580x200, 3 timers, 1 fds
+ok: screenshot /home/user/R4N_Audit/work/out/Cry/shots/cry_follow_p7.png
+ok: cycle 2 editor removed, 0 timers and 0 fds still registered

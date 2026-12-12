@@ -1,0 +1,36 @@
+[pitch text: canonical conversion, all 2401 cent values, parser]
+  ok: Data Pack table: -12, -2 (5/12), -0.01, 0 (.5), +0.01, +2.5 (29/48), +12
+  ok: 2401 cent values round-trip: worst 0 st (<= 0.005), 0 text mismatches
+  ok: no negative zero in the display
+  ok: accepted: U+2212 and en-dash minus, st/semitones/cents units, comma decimal, '0.5' = +0.50 st, whitespace around
+  ok: rejected (value unchanged): trailing junk, two separators, split digits, non-finite, exponent, out of range, other units
+  ok: out-of-range input gives a range hint: 'Pitch range is -12.00 to +12.00 st'
+  ok: UTF-8 <-> UTF-16 keeps U+2212
+  ok: clip point for -2 st at 0..1: 0.416666667 (41.666667 %)
+  ok: clip limits a..b: q=(n-a)/(b-a); a=b and unreachable values flagged
+  ok: wire 5/12 -> ratio 2^(-2/12): 220 Hz -> 195.998 Hz
+[phase: impulse/sweep nulls at unity for MIX 0/50/100, both qualities; stereo relations through the shifter]
+  ok: Online: unity impulse lands exactly at the reported latency L=6167, amplitude 1, nothing else; 20 Hz-20 kHz sweep nulls exactly at MIX 0/50/100
+  ok: Max: unity impulse lands exactly at the reported latency L=6167, amplitude 1, nothing else; 20 Hz-20 kHz sweep nulls exactly at MIX 0/50/100
+  ok: reported latency 6167 samples (128.48 ms) in Online, Max and bypass; tail 66191 samples
+  ok: side-only (R = -L) and hard-left sources pass unity untouched (exact delayed dry)
+  ok: +7 st with voicing: identical channels stay identical (max diff 0): no asymmetric tap or polarity
+  ok: +7 st: mono exact, inverted 8e-09, L-only R -310 dB, 12-sample delay -> 8 (IPD kept, fold -0.61 -> -0.49 dB), -6 dB pan -> -6.021 dB
+  ok: -5 st: mono exact, inverted 0, L-only R -310 dB, 12-sample delay -> 16 (IPD kept, fold -0.61 -> -0.60 dB), -6 dB pan -> -6.021 dB
+[input repair: conservative proposal, abstention, exact applied path, Preserve default]
+  ok: R 7 samples late and inverted -> proposal lag +7, invert 1, frac 7.000, C 1.000, 14/14 windows, held-out +120.0 dB: 'R 0.146 ms (7 samples) late, R polarity inverted'
+  ok: L 5 samples late -> lag -5, invert 0 (+115.1 dB): 'L 0.104 ms (5 samples) late'
+  ok: R inverted only -> polarity proposal: 'R polarity inverted' (same samples as a side-only effect: user decides)
+  ok: identical channels: no proposal ('channels already aligned (lag 0.00 samples, same polarity): nothing to repair')
+  ok: periodic tone with a 9-sample offset: no proposal ('source is not broadband enough (tonal or band-limited): no reliable alignment')
+  ok: hard pan: no proposal ('one channel is silent (hard pan or mono on one side): nothing to align')
+  ok: unrelated L/R sources: no proposal ('channels are not the same source (coherence 0.07 < 0.90): stereo kept as is')
+  ok: 3.5-sample (fractional) offset: integer repair not proposed ('repair would improve the held-out match by only 5.7 dB (< 12 dB; lag 3.50 samples): no proposal')
+  ok: same fault buried in independent per-channel noise (low coherence): no proposal ('channels are not the same source (coherence 0.07 < 0.90): stereo kept as is')
+  ok: applied at Pitch 0: L delayed 7, R inverted -> channels identical (max diff 0), L exact (0), latency unchanged 6167, guard faults 0
+  ok: MIX 0 and IN/OUT bypass stay the original (unrepaired) input exactly
+  ok: Preserve (default): exact delayed input, unity oracle active
+  ok: deterministic recall: a second instance with the stored setting renders bit-identically
+  ok: Apply at 0.43 s, Reset at 1.28 s: no step beyond the source's own (0.2 vs 0.2), exact input again after the fade, guard faults 0
+
+62 checks passed, 0 failed

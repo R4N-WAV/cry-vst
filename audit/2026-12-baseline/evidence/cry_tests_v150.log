@@ -1,0 +1,72 @@
+[settled unity: product output == independent unity transfer; first non-zero sample engages]
+  ok: Pitch 0 / HOLD for 6 s: max |product - independent unity transfer| = 0
+  ok: guard: 575824 unity samples checked, 0 faults
+  ok: neutral core at settled zero: exact delayed dry (err 0)
+  ok: +1 cent at input 144000: output first departs from dry at input index 141440
+  ok: +1 cent: output differs from dry at the end (residual energy 97.879)
+  ok: -1 cent at input 144000: output first departs from dry at input index 141440
+  ok: -1 cent: output differs from dry at the end (residual energy 96.8994)
+  ok: after a -3 st bend returns to 0: exact unity transfer again from 4 s (err 0); engine settles 2
+  ok: no guard fault across the bend (0)
+[fault injection (diagnostic build): nothing escapes to the host buffer]
+  ok: finite 15 kHz full-level tone in the core, unity     nonfinite=0 max=0.228 15k=-93.3 dBFS (input -93.3) faults=0 first@-1 (inject@96000) latched=0
+  ok: NaN in the core, unity                               nonfinite=0 max=0.228 15k=-93.3 dBFS (input -93.3) faults=0 first@-1 (inject@96000) latched=0
+  ok: Inf in the core, unity                               nonfinite=0 max=0.228 15k=-93.3 dBFS (input -93.3) faults=0 first@-1 (inject@96000) latched=0
+  ok: finite tone after voicing (last wet stage), unity    nonfinite=0 max=0.228 15k=-93.3 dBFS (input -93.3) faults=282 first@95744 (inject@96000) latched=1
+  ok:   contained in the block that contained the first faulty sample
+  ok: finite tone after MIX (final stage), unity           nonfinite=0 max=0.228 15k=-93.3 dBFS (input -93.3) faults=282 first@95744 (inject@96000) latched=1
+  ok:   contained in the block that contained the first faulty sample
+  ok: NaN in the core, -3 st                               nonfinite=0 max=0.230 15k=-93.3 dBFS (input -93.3) faults=48 first@95744 (inject@96000) latched=1
+  ok:   contained in the block that contained the first faulty sample
+  ok: Inf in the core, +5 st                               nonfinite=0 max=0.253 15k=-93.3 dBFS (input -93.3) faults=48 first@95744 (inject@96000) latched=1
+  ok:   contained in the block that contained the first faulty sample
+  ok: poisoned engine phase state, -12 st                  nonfinite=0 max=0.218 15k=-95.4 dBFS (input -93.3) faults=1 first@96256 (inject@96000) latched=0
+[guard: zero false trips on valid loud / bright / moving material]
+  ok: zero                               FOLLOW: faults=0 (unity samples checked 1151824)
+  ok: zero                               HOLD  : faults=0 (unity samples checked 1151824)
+  ok: -12 held                           FOLLOW: faults=0 (unity samples checked 6990)
+  ok: -12 held                           HOLD  : faults=0 (unity samples checked 6990)
+  ok: +12 held                           FOLLOW: faults=0 (unity samples checked 6990)
+  ok: +12 held                           HOLD  : faults=0 (unity samples checked 6990)
+  ok: sweep +-12, reversals              FOLLOW: faults=0 (unity samples checked 6992)
+  ok: sweep +-12, reversals              HOLD  : faults=0 (unity samples checked 6992)
+  ok: fast steps 0/+7/-7                 FOLLOW: faults=0 (unity samples checked 69432)
+  ok: fast steps 0/+7/-7                 HOLD  : faults=0 (unity samples checked 69432)
+  ok: tiny bends +-1 cent through zero   FOLLOW: faults=0 (unity samples checked 6992)
+  ok: tiny bends +-1 cent through zero   HOLD  : faults=0 (unity samples checked 6992)
+[MIX and IN/OUT routing]
+  ok: MIX 0 at -5 st: exact aligned dry (err 0)
+  ok: IN/OUT = OUT at +7 st: exact aligned dry, same latency (err 0)
+  ok: MIX 0.5 == 0.5 dry + 0.5 wet (err 0)
+  ok: MIX 0.5 at unity == 0.5 aligned dry + 0.5 unity transfer (err 0)
+[saturation law (isolated, oversampled branch): THD and fundamental gain]
+      -30 dBFS u=0.0 THD 0.00057 %  fundamental gain -0.0001 dB
+  ok: -30 dBFS u=0: THD 0.00057% (faint)
+      -30 dBFS u=0.5 THD 0.00237 %  fundamental gain -0.0006 dB
+      -30 dBFS u=1.0 THD 0.00416 %  fundamental gain -0.0011 dB
+      -18 dBFS u=0.0 THD 0.00873 %  fundamental gain -0.0023 dB
+      -18 dBFS u=0.5 THD 0.03605 %  fundamental gain -0.0095 dB
+      -18 dBFS u=1.0 THD 0.06341 %  fundamental gain -0.0167 dB
+       -6 dBFS u=0.0 THD 0.08122 %  fundamental gain -0.0255 dB
+       -6 dBFS u=0.5 THD 0.33815 %  fundamental gain -0.1059 dB
+       -6 dBFS u=1.0 THD 0.59989 %  fundamental gain -0.1869 dB
+       +0 dBFS u=0.0 THD 0.12223 %  fundamental gain -0.0535 dB
+       +0 dBFS u=0.5 THD 0.51413 %  fundamental gain -0.2227 dB
+       +0 dBFS u=1.0 THD 0.92177 %  fundamental gain -0.3953 dB
+  ok: 0 dBFS u=1: THD 0.922% (pack seed ~0.92%)
+  ok: 0.9 FS 15 kHz sine at u=1: alias at 3 kHz -102.0 dBFS (naive law would give about -55)
+[voicing stages: zero at u=0, symmetry, width mono fold-down, tape repeat times and loop gain]
+    repeat areas 0.03162268 0.01581139 0.00790569  (ratio 0.500002, 0.500000)
+  ok: 120 BPM: repeats every 6000 samples, first area 0.03162268 (-30 dB), loop ratio 0.5000015 (0.5)
+  ok: 90 BPM: first repeat peak at 8024 (delay 8000 + 24)
+  ok: return at u=0.5 is half of u=1 (ratio 0.500000000): linear in u, not quadratic
+  ok: after a return to zero and a new bend on silence: no old repeats (max 0)
+  ok: EQ + width at u=0: exact (delayed) input (err 0)
+  ok: width at u=1 on narrow stereo: side +0.113 dB (<= 0.15), mono residual -331.1 dBFS (< -110)
+  ok: side-dominant source: added side 0.0000 dB (guard wins)
+  ok: hard-left source at u=1: right channel stays silent (max 0)
+  ok: v1.6.0 default: width stage adds no side gain at u=1 (max diff 0)
+[full product: block-partition independence]
+  ok: 512 blocks vs 1/63/64/257/511/512 mix: max diff 0
+
+50 checks passed, 0 failed
